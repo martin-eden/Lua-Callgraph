@@ -77,11 +77,7 @@ We will place results in given directory. (We treat that directory as
 our own "child", no other data there is tolerated.)
 
 We will use stock Lua compiler `luac` to get VM (virtual machine)
-instructions from source code:
-
-  * `.is` ([Itness][Itness], strings tree) ([Sample][sample_listing])
-
-    VM instructions listing. Human- and machine-friendly format.
+instructions from source code.
 
 We will create callgraphs from that instructions and export them in following formats:
 
@@ -205,13 +201,11 @@ Repository contains
 [DeepWiki_Repo]: https://deepwiki.com/martin-eden/Lua-Callgraph
 
 [sample_lua]: samples/test.lua
-[sample_listing]: output/listing.is
 [samples_tgf]: output/tgf/
 [samples_dot]: output/dot/
 [samples_svg]: output/svg/
 [samples_mmd]: output/mmd/
 
-[Itness]: https://github.com/martin-eden/Lua-Itness
 [yEd]: https://www.yworks.com/products/yed
 [Graphviz]: https://graphviz.org/download/
 [Mermaid]: https://mermaid.ai
