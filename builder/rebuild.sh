@@ -1,14 +1,14 @@
 #!/bin/sh
 
-# Pack program into one Lua code file
+# Pack program into one executable Lua code file
 
 #
 # Author: Martin Eden
-# Last mod.: 2026-09-24
+# Last mod.: 2026-11-28
 #
 
 #
-# Results are placed in "deploy/"
+# Result is placed in "deploy/"
 #
 # Toolchain uses my "lua code melder" tool to combine files into one:
 #
@@ -51,10 +51,6 @@ cd ../builder
   --~keep-comments \
   --right-margin=72
 rm ../deploy/generate_callgraphs_lua.melded.lua
-
-mv \
-  ../deploy/generate_callgraphs_lua.melded.stripped.lua \
-  ../deploy/generate_callgraphs_lua.lua
 # )
 
 #
@@ -63,7 +59,21 @@ mv \
 
 cd ../deploy
 
+# Add shebang
+echo '#!/usr/local/bin/lua'"\n" > generate_callgraphs_lua.melded.stripped.shebanged.lua
+cat generate_callgraphs_lua.melded.stripped.lua >> generate_callgraphs_lua.melded.stripped.shebanged.lua
+rm generate_callgraphs_lua.melded.stripped.lua
+
+# Final rename
+mv \
+  generate_callgraphs_lua.melded.stripped.shebanged.lua \
+  generate_callgraphs_lua
+
+# Make executable
+chmod +x generate_callgraphs_lua
+
 # Do test run
-lua generate_callgraphs_lua.lua ../samples/test.lua ../output
+./generate_callgraphs_lua ../samples/test.lua ../output
 
 # 2026 # # # # #
+# 2026-11-28
