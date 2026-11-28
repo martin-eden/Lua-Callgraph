@@ -43,7 +43,7 @@ rm -r deploy/
 cd ../builder
 
 # ( Combine all Lua code, reformat and strip comments
-./meld ../src/ generate_callgraphs_lua > ../deploy/generate_callgraphs_lua.melded.lua
+./meld ../src/ generate_callgraphs_lua ../deploy/generate_callgraphs_lua.melded.lua
 
 ./reformat_lua \
   ../deploy/generate_callgraphs_lua.melded.lua \
