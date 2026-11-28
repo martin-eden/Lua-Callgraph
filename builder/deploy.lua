@@ -2,7 +2,7 @@
 
 --[[
   Author: Martin Eden
-  Last mod.: 2026-10-19
+  Last mod.: 2026-11-28
 ]]
 
 --[[
@@ -16,63 +16,78 @@
 
     * Call this file from Lua source directory:
 
-        $ lua ../builder/create_deploy.lua
+        $ lua ../builder/deploy.lua
 
   Make sure that main Lua file executes without errors when
   loaded as module. If needed, make changes to it to behave so.
 ]]
 
 --
-local Modules = { 'generate_callgraphs_lua' }
+local module_names = { 'generate_callgraphs_lua' }
 --
 package.path = package.path .. ';../../../?.lua'
 --
-local ModulePaths, Deps
+local modules, deps
 do
   arg[1] = '../samples/test.lua'
   arg[2] = '../output/'
   local observe_modules = require('workshop.system.observe_modules')
-  ModulePaths, Deps = observe_modules(Modules)
+  modules, deps = observe_modules(module_names)
 end
 --
 require('workshop.base')
 
-local FilesList
+local filelist
 do
   local add_to = request('!.concepts.list.add_item')
-  FilesList = { }
-  for _, ModuleLoc in ipairs(ModulePaths) do
-    add_to(FilesList, ModuleLoc[2])
+  filelist = { }
+  for _, module_rec in ipairs(modules) do
+    add_to(filelist, module_rec[2])
   end
 end
 
 local deploy = request('!.mechs.deploy')
 
-deploy(FilesList)
+deploy(filelist)
 --
 
 --[=[ Depencencies observation block for meat
 do
-  local Graph
+  local graph
   do
     local deps_to_graph = request('!.mechs.deps_to_graph')
-    Graph = deps_to_graph(Deps, OutputStream)
+    graph = deps_to_graph(deps)
   end
-  local output_file_name = '../deps/dependencies.tgf'
-  local OutputStream
+  -- [[ Export to .tgf
   do
-    local OutputFile = request('!.concepts.StreamIo.Output.File')
-    OutputStream = OutputFile.create(output_file_name)
+    local output_file_name = '../deps/dependencies.tgf'
+    local output
+    do
+      local output_file_class = request('!.concepts.streams.output.file')
+      output = output_file_class.create(output_file_name)
+    end
+    local write_graph = request('!.concepts.coder_tgf.compile')
+    output:open()
+    write_graph(graph, output)
+    output:close()
   end
-  local write_graph = request('!.concepts.coder_tgf.compile')
-  OutputStream:Open()
-  write_graph(Graph, OutputStream)
-  OutputStream:Close()
-  --[[
+  --]]
+  -- [[ Export to .dot and to .svg
   do
+    local output_file_name = '../deps/dependencies.dot'
+    local output
+    do
+      local output_file_class = request('!.concepts.streams.output.file')
+      output = output_file_class.create(output_file_name)
+    end
+    local write_graph = request('!.concepts.coder_graphviz.compile')
+    output:open()
+    write_graph(graph, output)
+    output:close()
+
     local svg_file_name = '../deps/dependencies.svg'
     local get_cmd_dot_to_svg = request('!.mechs.cmdline.get_cmd_dot_to_svg')
-    get_cmd_dot_to_svg(dot_file_name, svg_file_name):Execute()
+    get_cmd_dot_to_svg(output_file_name, svg_file_name):execute()
   end
   --]]
 end
@@ -80,6 +95,6 @@ end
 
 --[[
   202?
-  2026 # # # #
-  2026-09-24
+  2026 # # # # #
+  2026-11-28
 ]]
