@@ -9,7 +9,7 @@
       <table>
         <tr>
           <th>Updated</th>
-          <td>2026-10-19</td>
+          <td>2026-11-28</td>
         </tr>
         <tr>
           <th>Created</th>
@@ -17,11 +17,19 @@
         </tr>
         <tr>
           <th>Code size</th>
-          <td>&lt; 110 K</td>
+          <td>&lt; 100 K</td>
         </tr>
         <tr>
           <th>License</th>
           <td>LGPL3</td>
+        </tr>
+        <tr>
+          <th>💾</th>
+          <td>
+            <a href="deploy/generate_callgraphs_lua">
+              <code>generate_callgraphs_lua</code>
+            </a>
+          </td>
         </tr>
       </table>
     </td>
@@ -68,7 +76,7 @@ Careful, we will recreate <output_dir>!
   Possible wishes: tgf dot svg mmd
   If <wishes> is empty we will process all possible wishes.
 
--- Martin, 2026-09
+-- Martin, 2026-11
 ```
 
 Okay, we have some Lua source file. ([Sample][sample_lua])
