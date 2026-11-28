@@ -2,13 +2,10 @@
 
 --[[
   Author: Martin Eden
-  Last mod.: 2026-09-22
+  Last mod.: 2026-11-28
 ]]
 
 --[[
-  Output
-    [t] -- map of words
-
   Input
     1 [s] -- string with space-separated words
     2 [t] -- list of valid words
@@ -16,6 +13,8 @@
       explode_on_unknown [b] -- raise error on unknown words
       empty_means_all [b] -- return map of valid words
         when no known words found
+  Output
+    [t] -- map of words
 ]]
 
 local get_words = request('!.concepts.words.from_string')
@@ -25,37 +24,37 @@ local intersect = request('!.table.intersect')
 local is_empty = request('!.table.is_empty')
 
 return
-  function(wishes_str, ValidWishes, Config)
-    local empty_means_all = Config.empty_means_all
-    local explode_on_unknown = Config.explode_on_unknown
+  function(wishes_str, valid_wishes, config)
+    local empty_means_all = config.empty_means_all
+    local explode_on_unknown = config.explode_on_unknown
 
-    local Wishmap
+    local wishmap
     do
-      Wishmap = map_values(get_words(wishes_str))
+      wishmap = map_values(get_words(wishes_str))
 
-      local Validmap = map_values(ValidWishes)
+      local validmap = map_values(valid_wishes)
 
       if explode_on_unknown then
-        local Remains = new(Wishmap)
-        subtract(Remains, Validmap)
+        local remnants = new(wishmap)
+        subtract(remnants, validmap)
 
-        if not is_empty(Remains) then
+        if not is_empty(remnants) then
           error('Unknown token.')
         end
       end
 
-      intersect(Wishmap, Validmap)
+      intersect(wishmap, validmap)
 
       if empty_means_all then
-        if is_empty(Wishmap) then
-          Wishmap = Validmap
+        if is_empty(wishmap) then
+          wishmap = validmap
         end
       end
     end
 
-    return Wishmap
+    return wishmap
   end
 
 --[[
-  2026-09-22
+  2026 #
 ]]

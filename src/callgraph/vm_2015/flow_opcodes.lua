@@ -2,10 +2,9 @@
 
 --[[
   Author: Martin Eden
-  Last mod.: 2026-09-14
+  Last mod.: 2026-11-28
 ]]
 
--- Export:
 return
   {
     -- Terminal statements

@@ -2,13 +2,12 @@
 
 --[[
   Author: Martin Eden
-  Last mod.: 2026-09-14
+  Last mod.: 2026-11-28
 ]]
 
--- Export:
 return
   {
-    -- Terminals
+    -- Terminators
     [1] = { 'TAILCALL', 'RETURN', 'RETURN0', 'RETURN1' },
     -- Jump to ( next + 1 )
     [2] = 'LFALSESKIP',

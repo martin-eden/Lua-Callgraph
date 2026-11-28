@@ -2,7 +2,7 @@
 
 --[[
   Author: Martin Eden
-  Last mod.: 2026-10-15
+  Last mod.: 2026-11-28
 ]]
 
 require('workshop.base')
@@ -10,51 +10,51 @@ require('workshop.base')
 local space
 local newline
 do
-  local AsciiChars = request('!.concepts.Ascii.Chars')
-  space = AsciiChars.space
-  newline = AsciiChars.newline
+  local ascii = request('!.concepts.ascii.chars')
+  space = ascii.space
+  newline = ascii.newline
 end
 
 local export_listing
 do
+  local out_file_class = request('!.concepts.streams.output.file')
   local get_bytecode_listing = request('!.programs.get_bytecode_listing')
-  local FileStream = request('!.concepts.StreamIo.Output.File')
   export_listing =
     function(sourcecode_pathname, listing_pathname)
-      local ListingStream = FileStream.create(listing_pathname)
-      ListingStream:Open()
-      get_bytecode_listing({ sourcecode_pathname }, ListingStream)
-      ListingStream:Close()
+      local out_file = out_file_class.create(listing_pathname)
+      out_file:open()
+      get_bytecode_listing({ sourcecode_pathname }, out_file)
+      out_file:close()
     end
 end
 
 local load_listing
 do
+  local in_file_class = request('!.concepts.streams.input.file')
   local parse_itness = request('!.concepts.codec_itness.parse')
-  local FileStream = request('!.concepts.StreamIo.Input.File')
   load_listing =
     function(listing_pathname)
-      local Result
-      local ListingStream = FileStream.create(listing_pathname)
-      ListingStream:Open()
-      Result = parse_itness(ListingStream)
-      ListingStream:Close()
-      return Result
+      local result
+      local in_file = in_file_class.create(listing_pathname)
+      in_file:open()
+      result = parse_itness(in_file)
+      in_file:close()
+      return result
     end
 end
 
 --[[
   Create callgraph for given parsed closure listing
 
-  Sample input (Itness format):
+  Sample input:
 
-    (
-      ( TEST 9 0 )
-      ( JMP 3 )
-      ( GETUPVAL 10 6 )
-    )
+    {
+      [1] = 'TEST 9 0',
+      [2] = 'JMP 3',
+      [3] = 'GETUPVAL 10 6',
+    }
 
-  Sample output (Lua format):
+  Sample output:
 
     {
       [1] = { [1] = 'TEST 9 0', [2] = 'JMP 3', [3] = 'GETUPVAL 10 6' },
@@ -67,16 +67,16 @@ do
   local get_next_ones = request('callgraph.get_next_ones')
   local add_to_list = request('!.concepts.list.add_item')
   get_callgraph =
-    function(Chunk)
-      local Labels = { }
-      local Links = { }
+    function(closure)
+      local labels = { }
+      local links = { }
 
-      for index, Instruction in ipairs(Chunk) do
-        Labels[index] = words_to_str(Instruction)
-        Links[index] = get_next_ones(index, Instruction)
+      for index, instruction in ipairs(closure) do
+        labels[index] = words_to_str(instruction)
+        links[index] = get_next_ones(index, instruction)
       end
 
-      return { Labels, Links }
+      return { labels, links }
     end
 end
 
@@ -84,35 +84,35 @@ local export_to_tgf
 local export_to_dot
 local export_to_mmd
 do
-  local OutputFileStream = request('!.concepts.StreamIo.Output.File')
+  local out_file_class = request('!.concepts.streams.output.file')
   do
     local callgraph_to_tgf = request('!.concepts.coder_tgf.compile')
     export_to_tgf =
-      function(Callgraph, file_name)
-        local OutputStream = OutputFileStream.create(file_name)
-        OutputStream:Open()
-        callgraph_to_tgf(Callgraph, OutputStream)
-        OutputStream:Close()
+      function(callgraph, file_name)
+        local out_file = out_file_class.create(file_name)
+        out_file:open()
+        callgraph_to_tgf(callgraph, out_file)
+        out_file:close()
       end
   end
   do
     local callgraph_to_dot = request('!.concepts.coder_graphviz.compile')
     export_to_dot =
-      function(Callgraph, file_name)
-        local OutputStream = OutputFileStream.create(file_name)
-        OutputStream:Open()
-        callgraph_to_dot(Callgraph, OutputStream)
-        OutputStream:Close()
+      function(callgraph, file_name)
+        local out_file = out_file_class.create(file_name)
+        out_file:open()
+        callgraph_to_dot(callgraph, out_file)
+        out_file:close()
       end
   end
   do
     local callgraph_to_mmd = request('!.concepts.coder_mmd.compile')
     export_to_mmd =
-      function(Callgraph, file_name)
-        local OutputStream = OutputFileStream.create(file_name)
-        OutputStream:Open()
-        callgraph_to_mmd(Callgraph, OutputStream)
-        OutputStream:Close()
+      function(callgraph, file_name)
+        local out_file = out_file_class.create(file_name)
+        out_file:open()
+        callgraph_to_mmd(callgraph, out_file)
+        out_file:close()
       end
   end
 end
@@ -123,17 +123,17 @@ do
     request('!.mechs.cmdline.get_cmd_dot_to_svg')
   dot_to_svg =
     function(dot_pathname, svg_pathname)
-      local Command = get_cmd_dot_to_svg(dot_pathname, svg_pathname)
-      local is_ok, Result = Command:Execute()
+      local command = get_cmd_dot_to_svg(dot_pathname, svg_pathname)
+      local is_ok, result = command:execute()
       if not is_ok then
-        error(Result.error)
+        error(result.error)
       end
     end
 end
 
 local words_to_str = request('!.concepts.words.to_string')
 
-local ValidWishes = { 'tgf', 'dot', 'svg', 'mmd' }
+local valid_wishes = { 'tgf', 'dot', 'svg', 'mmd' }
 
 local usage_text =
 [[
@@ -146,20 +146,13 @@ Careful, we will recreate <output_dir>!
 <wishes> is a string with space-separated words of what to export
   You have to quote it for shell.
   Possible wishes: ]] ..
-  words_to_str(ValidWishes) ..
+  words_to_str(valid_wishes) ..
 [[
 
   If <wishes> is empty we will process all possible wishes.
 
--- Martin, 2026-09
+-- Martin, 2026-11
 ]]
-
-local Config =
-  {
-    sourcecode_pathname = arg[1],
-    output_dir_name = arg[2],
-    wishes_str = arg[3],
-  }
 
 local console_write =
   function(str)
@@ -172,14 +165,14 @@ local console_print =
     console_write(newline)
   end
 
-local NamesGiver = request('NamesGiver').create()
+local names_giver = request('names_giver').create()
 local get_wishes = request('get_wishes')
 
 -- Main
 do
-  local sourcecode_pathname = Config.sourcecode_pathname
-  local output_dir_name = Config.output_dir_name
-  local wishes_str = Config.wishes_str or ''
+  local sourcecode_pathname = arg[1]
+  local output_dir_name = arg[2]
+  local wishes_str = arg[3] or ''
 
   if not (sourcecode_pathname and output_dir_name) then
     console_write(usage_text)
@@ -188,12 +181,12 @@ do
 
   console_print('( Generating callgraphs')
 
-  NamesGiver:SetOutputDir(output_dir_name)
+  names_giver:set_output_dir(output_dir_name)
 
-  local Wishes =
+  local wishes =
     get_wishes(
       wishes_str,
-      ValidWishes,
+      valid_wishes,
       {
         empty_means_all = true,
         explode_on_unknown = true,
@@ -205,65 +198,65 @@ do
   local action_export_svg
   local action_export_mmd
   do
-    action_export_tgf = Wishes.tgf
-    action_export_dot = Wishes.dot or Wishes.svg
-    action_export_svg = Wishes.svg
-    action_export_mmd = Wishes.mmd
+    action_export_tgf = wishes.tgf
+    action_export_dot = wishes.dot or wishes.svg
+    action_export_svg = wishes.svg
+    action_export_mmd = wishes.mmd
   end
 
   do
     local recreate_dir = request('!.file_system.directory.recreate')
-    recreate_dir(NamesGiver:GetOutputDir())
+    recreate_dir(names_giver:get_output_dir())
     if action_export_tgf then
-      recreate_dir(NamesGiver:GetTgfDir())
+      recreate_dir(names_giver:get_tgf_dir())
     end
     if action_export_dot then
-      recreate_dir(NamesGiver:GetDotDir())
+      recreate_dir(names_giver:get_dot_dir())
     end
     if action_export_svg then
-      recreate_dir(NamesGiver:GetSvgDir())
+      recreate_dir(names_giver:get_svg_dir())
     end
     if action_export_mmd then
-      recreate_dir(NamesGiver:GetMmdDir())
+      recreate_dir(names_giver:get_mmd_dir())
     end
   end
 
-  local Chunks
+  local chunks
   do
-    local listing_pathname = NamesGiver:GetListingPathname()
+    local listing_pathname = names_giver:get_listing_pathname()
     export_listing(sourcecode_pathname, listing_pathname)
-    Chunks = load_listing(listing_pathname)
+    chunks = load_listing(listing_pathname)
   end
 
-  NamesGiver:SetNumItems(#Chunks)
+  names_giver:set_num_items(#chunks)
 
-  for chunk_index, Chunk in ipairs(Chunks) do
-    local Callgraph = get_callgraph(Chunk)
+  for chunk_index, chunk in ipairs(chunks) do
+    local callgraph = get_callgraph(chunk)
     if action_export_tgf then
-      export_to_tgf(Callgraph, NamesGiver:GetTgfPathname(chunk_index))
+      export_to_tgf(callgraph, names_giver:get_tgf_pathname(chunk_index))
     end
     if action_export_dot then
-      export_to_dot(Callgraph, NamesGiver:GetDotPathname(chunk_index))
+      export_to_dot(callgraph, names_giver:get_dot_pathname(chunk_index))
       if action_export_svg then
         dot_to_svg(
-          NamesGiver:GetDotPathname(chunk_index),
-          NamesGiver:GetSvgPathname(chunk_index)
+          names_giver:get_dot_pathname(chunk_index),
+          names_giver:get_svg_pathname(chunk_index)
         )
       end
     end
     if action_export_mmd then
-      export_to_mmd(Callgraph, NamesGiver:GetMmdPathname(chunk_index))
+      export_to_mmd(callgraph, names_giver:get_mmd_pathname(chunk_index))
     end
   end
 
   do
     local remove_dir = request('!.file_system.directory.remove')
-    if not Wishes.dot then
-      remove_dir(NamesGiver:GetDotDir())
+    if not wishes.dot then
+      remove_dir(names_giver:get_dot_dir())
     end
 
     local remove_file = request('!.file_system.file.remove')
-    remove_file(NamesGiver:GetListingPathname())
+    remove_file(names_giver:get_listing_pathname())
   end
 
   console_print(')')
