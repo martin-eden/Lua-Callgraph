@@ -1,0 +1,3312 @@
+#!/usr/local/bin/lua
+
+package.preload['generate_callgraphs_lua'] =
+  function(...)
+    require('workshop.base')
+    local space
+    local newline
+    do
+      local ascii = request('!.concepts.ascii.chars')
+      space = ascii.space
+      newline = ascii.newline
+    end
+    local export_listing
+    do
+      local out_file_class = request('!.concepts.streams.output.file')
+      local get_bytecode_listing =
+        request('!.programs.get_bytecode_listing')
+      export_listing =
+        function(sourcecode_pathname, listing_pathname)
+          local out_file = out_file_class.create(listing_pathname)
+          out_file:open()
+          get_bytecode_listing({ sourcecode_pathname }, out_file)
+          out_file:close()
+        end
+    end
+    local load_listing
+    do
+      local in_file_class = request('!.concepts.streams.input.file')
+      local parse_itness = request('!.concepts.codec_itness.parse')
+      load_listing =
+        function(listing_pathname)
+          local result
+          local in_file = in_file_class.create(listing_pathname)
+          in_file:open()
+          result = parse_itness(in_file)
+          in_file:close()
+          return result
+        end
+    end
+    local get_callgraph
+    do
+      local words_to_str = request('!.concepts.words.to_string')
+      local get_next_ones = request('callgraph.get_next_ones')
+      local add_to_list = request('!.concepts.list.add_item')
+      get_callgraph =
+        function(closure)
+          local labels = { }
+          local links = { }
+          for index, instruction in ipairs(closure) do
+            labels[index] = words_to_str(instruction)
+            links[index] = get_next_ones(index, instruction)
+          end
+          return { labels, links }
+        end
+    end
+    local export_to_tgf
+    local export_to_dot
+    local export_to_mmd
+    do
+      local out_file_class = request('!.concepts.streams.output.file')
+      do
+        local callgraph_to_tgf = request('!.concepts.coder_tgf.compile')
+        export_to_tgf =
+          function(callgraph, file_name)
+            local out_file = out_file_class.create(file_name)
+            out_file:open()
+            callgraph_to_tgf(callgraph, out_file)
+            out_file:close()
+          end
+      end
+      do
+        local callgraph_to_dot =
+          request('!.concepts.coder_graphviz.compile')
+        export_to_dot =
+          function(callgraph, file_name)
+            local out_file = out_file_class.create(file_name)
+            out_file:open()
+            callgraph_to_dot(callgraph, out_file)
+            out_file:close()
+          end
+      end
+      do
+        local callgraph_to_mmd = request('!.concepts.coder_mmd.compile')
+        export_to_mmd =
+          function(callgraph, file_name)
+            local out_file = out_file_class.create(file_name)
+            out_file:open()
+            callgraph_to_mmd(callgraph, out_file)
+            out_file:close()
+          end
+      end
+    end
+    local dot_to_svg
+    do
+      local get_cmd_dot_to_svg =
+        request('!.mechs.cmdline.get_cmd_dot_to_svg')
+      dot_to_svg =
+        function(dot_pathname, svg_pathname)
+          local command = get_cmd_dot_to_svg(dot_pathname, svg_pathname)
+          local is_ok, result = command:execute()
+          if not is_ok then
+            error(result.error)
+          end
+        end
+    end
+    local words_to_str = request('!.concepts.words.to_string')
+    local valid_wishes = { 'tgf', 'dot', 'svg', 'mmd' }
+    local usage_text =
+      [[
+Creates VM instruction call graphs for Lua code
+
+Usage: <lua_file_name> <output_dir> [<wishes>]
+
+Careful, we will recreate <output_dir>!
+
+<wishes> is a string with space-separated words of what to export
+  You have to quote it for shell.
+  Possible wishes: ]] ..
+      words_to_str(valid_wishes) ..
+      [[
+
+  If <wishes> is empty we will process all possible wishes.
+
+-- Martin, 2026-11
+]]
+    local console_write =
+      function(str)
+        io.stdout:write(str)
+      end
+    local console_print =
+      function(str)
+        console_write(str)
+        console_write(newline)
+      end
+    local names_giver = request('names_giver').create()
+    local get_wishes = request('get_wishes')
+    do
+      local sourcecode_pathname = arg[1]
+      local output_dir_name = arg[2]
+      local wishes_str = arg[3] or ''
+      if not (sourcecode_pathname and output_dir_name) then
+        console_write(usage_text)
+        return
+      end
+      console_print('( Generating callgraphs')
+      names_giver:set_output_dir(output_dir_name)
+      local wishes =
+        get_wishes(
+          wishes_str,
+          valid_wishes,
+          { empty_means_all = true, explode_on_unknown = true }
+        )
+      local action_export_tgf
+      local action_export_dot
+      local action_export_svg
+      local action_export_mmd
+      do
+        action_export_tgf = wishes.tgf
+        action_export_dot = wishes.dot or wishes.svg
+        action_export_svg = wishes.svg
+        action_export_mmd = wishes.mmd
+      end
+      do
+        local recreate_dir = request('!.file_system.directory.recreate')
+        recreate_dir(names_giver:get_output_dir())
+        if action_export_tgf then
+          recreate_dir(names_giver:get_tgf_dir())
+        end
+        if action_export_dot then
+          recreate_dir(names_giver:get_dot_dir())
+        end
+        if action_export_svg then
+          recreate_dir(names_giver:get_svg_dir())
+        end
+        if action_export_mmd then
+          recreate_dir(names_giver:get_mmd_dir())
+        end
+      end
+      local chunks
+      do
+        local listing_pathname = names_giver:get_listing_pathname()
+        export_listing(sourcecode_pathname, listing_pathname)
+        chunks = load_listing(listing_pathname)
+      end
+      names_giver:set_num_items(#chunks)
+      for chunk_index, chunk in ipairs(chunks) do
+        local callgraph = get_callgraph(chunk)
+        if action_export_tgf then
+          export_to_tgf(
+            callgraph, names_giver:get_tgf_pathname(chunk_index)
+          )
+        end
+        if action_export_dot then
+          export_to_dot(
+            callgraph, names_giver:get_dot_pathname(chunk_index)
+          )
+          if action_export_svg then
+            dot_to_svg(
+              names_giver:get_dot_pathname(chunk_index),
+              names_giver:get_svg_pathname(chunk_index)
+            )
+          end
+        end
+        if action_export_mmd then
+          export_to_mmd(
+            callgraph, names_giver:get_mmd_pathname(chunk_index)
+          )
+        end
+      end
+      do
+        local remove_dir = request('!.file_system.directory.remove')
+        if not wishes.dot then
+          remove_dir(names_giver:get_dot_dir())
+        end
+        local remove_file = request('!.file_system.file.remove')
+        remove_file(names_giver:get_listing_pathname())
+      end
+      console_print(')')
+    end
+  end
+package.preload['get_wishes'] =
+  function(...)
+    local get_words = request('!.concepts.words.from_string')
+    local map_values = request('!.table.map_values')
+    local subtract = request('!.table.subtract')
+    local intersect = request('!.table.intersect')
+    local is_empty = request('!.table.is_empty')
+    return
+      function(wishes_str, valid_wishes, config)
+        local empty_means_all = config.empty_means_all
+        local explode_on_unknown = config.explode_on_unknown
+        local wishmap
+        do
+          wishmap = map_values(get_words(wishes_str))
+          local validmap = map_values(valid_wishes)
+          if explode_on_unknown then
+            local remnants = new(wishmap)
+            subtract(remnants, validmap)
+            if not is_empty(remnants) then
+              error('Unknown token.')
+            end
+          end
+          intersect(wishmap, validmap)
+          if empty_means_all then
+            if is_empty(wishmap) then
+              wishmap = validmap
+            end
+          end
+        end
+        return wishmap
+      end
+  end
+package.preload['names_giver'] =
+  function(...)
+    local pathname_from_str =
+      request('!.concepts.path_name.pathname_from_str')
+    local pathname_to_str =
+      request('!.concepts.path_name.pathname_to_str')
+    local list_to_str = request('!.concepts.list.to_string')
+    local get_output_dir =
+      function(me)
+        return pathname_to_str(me[1])
+      end
+    local set_output_dir =
+      function(me, output_dir_name)
+        me[1] = pathname_from_str(output_dir_name)
+      end
+    local set_num_items
+    do
+      local padded_index_class = request('!.concepts.padded_index')
+      set_num_items =
+        function(me, num_items)
+          me[2] = padded_index_class.create(num_items)
+        end
+    end
+    local represent_index =
+      function(me, index)
+        return me[2]:to_string(index)
+      end
+    local get_tgf_dir
+    local get_dot_dir
+    local get_svg_dir
+    local get_tgf_pathname
+    local get_dot_pathname
+    local get_dot_graphname
+    local get_svg_pathname
+    do
+      local get_custom_name =
+        function(me, name)
+          return pathname_to_str({ get_output_dir(me), name })
+        end
+      local name_delimiter = request('!.concepts.ascii.chars').dot
+      local format_tgf = 'tgf'
+      local format_dot = 'dot'
+      local format_svg = 'svg'
+      local format_mmd = 'mmd'
+      local listing_filename = 'listing.is'
+      get_tgf_dir =
+        function(me)
+          return get_custom_name(me, format_tgf)
+        end
+      get_dot_dir =
+        function(me)
+          return get_custom_name(me, format_dot)
+        end
+      get_svg_dir =
+        function(me)
+          return get_custom_name(me, format_svg)
+        end
+      get_mmd_dir =
+        function(me)
+          return get_custom_name(me, format_mmd)
+        end
+      get_listing_pathname =
+        function(me)
+          return get_custom_name(me, listing_filename)
+        end
+      get_tgf_pathname =
+        function(me, index)
+          return
+            pathname_to_str(
+              {
+                get_tgf_dir(me),
+                list_to_str(
+                  { represent_index(me, index), format_tgf },
+                  name_delimiter
+                ),
+              }
+            )
+        end
+      get_dot_pathname =
+        function(me, index)
+          return
+            pathname_to_str(
+              {
+                get_dot_dir(me),
+                list_to_str(
+                  { represent_index(me, index), format_dot },
+                  name_delimiter
+                ),
+              }
+            )
+        end
+      get_svg_pathname =
+        function(me, index)
+          return
+            pathname_to_str(
+              {
+                get_svg_dir(me),
+                list_to_str(
+                  { represent_index(me, index), format_svg },
+                  name_delimiter
+                ),
+              }
+            )
+        end
+      get_mmd_pathname =
+        function(me, index)
+          return
+            pathname_to_str(
+              {
+                get_mmd_dir(me),
+                list_to_str(
+                  { represent_index(me, index), format_mmd },
+                  name_delimiter
+                ),
+              }
+            )
+        end
+    end
+    local interface
+    do
+      local create
+      do
+        local attach_methods = request('!.table.attach_methods')
+        create =
+          function()
+            local me = { [1] = false, [2] = false }
+            attach_methods(me, interface)
+            return interface
+          end
+      end
+      interface =
+        {
+          create = create,
+          set_output_dir = set_output_dir,
+          set_num_items = set_num_items,
+          get_output_dir = get_output_dir,
+          get_tgf_dir = get_tgf_dir,
+          get_dot_dir = get_dot_dir,
+          get_svg_dir = get_svg_dir,
+          get_mmd_dir = get_mmd_dir,
+          get_listing_pathname = get_listing_pathname,
+          get_tgf_pathname = get_tgf_pathname,
+          get_dot_pathname = get_dot_pathname,
+          get_svg_pathname = get_svg_pathname,
+          get_mmd_pathname = get_mmd_pathname,
+        }
+    end
+    return interface
+  end
+package.preload['callgraph.get_next_ones'] =
+  function(...)
+    local get_next_offs
+    do
+      local get_next_offs_2015 = request('vm_2015.get_next_offs')
+      local get_next_offs_2020 = request('vm_2020.get_next_offs')
+      local is_lua_53 = (_VERSION == 'Lua 5.3')
+      local is_lua_54 = (_VERSION == 'Lua 5.4')
+      local is_lua_55 = (_VERSION == 'Lua 5.5')
+      if is_lua_53 then
+        get_next_offs = get_next_offs_2015
+      elseif is_lua_54 or is_lua_55 then
+        get_next_offs = get_next_offs_2020
+      end
+    end
+    local add_to_list = request('!.concepts.list.add_item')
+    return
+      function(instruction_index, instruction)
+        local next_offs = get_next_offs(instruction)
+        local next_ones = { }
+        for _, offs in ipairs(next_offs) do
+          add_to_list(next_ones, instruction_index + offs)
+        end
+        return next_ones
+      end
+  end
+package.preload['callgraph.vm_2015.flow_opcodes'] =
+  function(...)
+    return
+      {
+        [1] = { 'TAILCALL', 'RETURN' },
+        [2] = 'JMP',
+        [3] = { 'EQ', 'LT', 'LE', 'TEST', 'TESTSET' },
+        [4] = { 'FORLOOP', 'TFORLOOP' },
+        [5] = 'FORPREP',
+      }
+  end
+package.preload['callgraph.vm_2015.get_next_offs'] =
+  function(...)
+    local terminators
+    local opcode_jmp
+    local basic_forks
+    local loopbacks
+    local opcode_forprep
+    do
+      local flow_opcodes = request('flow_opcodes')
+      local map_values = request('!.table.map_values')
+      terminators = map_values(flow_opcodes[1])
+      opcode_jmp = flow_opcodes[2]
+      basic_forks = map_values(flow_opcodes[3])
+      loopbacks = map_values(flow_opcodes[4])
+      opcode_forprep = flow_opcodes[5]
+    end
+    local add_to_list = request('!.concepts.list.add_item')
+    return
+      function(instruction)
+        local next_offsets = { }
+        local opcode = instruction[1]
+        if terminators[opcode] then
+          ;
+        elseif (opcode == opcode_jmp) then
+          add_to_list(next_offsets, tonumber(instruction[3]) + 1)
+        elseif basic_forks[opcode] then
+          add_to_list(next_offsets, 1)
+          add_to_list(next_offsets, 2)
+        elseif loopbacks[opcode] then
+          add_to_list(next_offsets, tonumber(instruction[3]) + 1)
+          add_to_list(next_offsets, 1)
+        elseif (opcode == opcode_forprep) then
+          add_to_list(next_offsets, tonumber(instruction[3]) + 1)
+        else
+          add_to_list(next_offsets, 1)
+        end
+        return next_offsets
+      end
+  end
+package.preload['callgraph.vm_2020.flow_opcodes'] =
+  function(...)
+    return
+      {
+        [1] = { 'TAILCALL', 'RETURN', 'RETURN0', 'RETURN1' },
+        [2] = 'LFALSESKIP',
+        [3] = 'JMP',
+        [4] = 'TFORPREP',
+        [5] =
+          {
+            'ADDI',
+            'ADDK',
+            'SUBK',
+            'MULK',
+            'MODK',
+            'POWK',
+            'DIVK',
+            'IDIVK',
+            'BANDK',
+            'BORK',
+            'BXORK',
+            'SHRI',
+            'SHLI',
+            'ADD',
+            'SUB',
+            'MUL',
+            'MOD',
+            'POW',
+            'DIV',
+            'IDIV',
+            'BAND',
+            'BOR',
+            'BXOR',
+            'SHL',
+            'SHR',
+            'EQ',
+            'LT',
+            'LE',
+            'EQK',
+            'EQI',
+            'LTI',
+            'LEI',
+            'GTI',
+            'GEI',
+            'TEST',
+            'TESTSET',
+          },
+        [6] = { 'FORLOOP', 'TFORLOOP' },
+        [7] = 'FORPREP',
+      }
+  end
+package.preload['callgraph.vm_2020.get_next_offs'] =
+  function(...)
+    local terminators
+    local opcode_lfalseskip
+    local opcode_jmp
+    local opcode_tforprep
+    local basic_forks
+    local loopbacks
+    local opcode_forprep
+    do
+      local flow_opcodes = request('flow_opcodes')
+      local map_values = request('!.table.map_values')
+      terminators = map_values(flow_opcodes[1])
+      opcode_lfalseskip = flow_opcodes[2]
+      opcode_jmp = flow_opcodes[3]
+      opcode_tforprep = flow_opcodes[4]
+      basic_forks = map_values(flow_opcodes[5])
+      loopbacks = map_values(flow_opcodes[6])
+      opcode_forprep = flow_opcodes[7]
+    end
+    local add_to_list = request('!.concepts.list.add_item')
+    return
+      function(instruction)
+        local next_offsets = { }
+        local opcode = instruction[1]
+        if terminators[opcode] then
+          ;
+        elseif (opcode == opcode_lfalseskip) then
+          add_to_list(next_offsets, 2)
+        elseif (opcode == opcode_jmp) then
+          add_to_list(next_offsets, tonumber(instruction[2]) + 1)
+        elseif (opcode == opcode_tforprep) then
+          add_to_list(next_offsets, tonumber(instruction[3]) + 1)
+        elseif basic_forks[opcode] then
+          add_to_list(next_offsets, 1)
+          add_to_list(next_offsets, 2)
+        elseif loopbacks[opcode] then
+          add_to_list(next_offsets, -tonumber(instruction[3]) + 1)
+          add_to_list(next_offsets, 1)
+        elseif (opcode == opcode_forprep) then
+          add_to_list(next_offsets, 1)
+          add_to_list(next_offsets, tonumber(instruction[3]) + 2)
+        else
+          add_to_list(next_offsets, 1)
+        end
+        return next_offsets
+      end
+  end
+package.preload['workshop.base'] =
+  function(...)
+    local split_name
+    local base_prefix
+    local request
+    local stack_init
+    local stack_add
+    local stack_remove
+    do
+      local str_match = string.match
+      local str_find = string.find
+      local str_sub = string.sub
+      local tbl_pack = table.pack
+      local tbl_unpack = table.unpack
+      local require = require
+      local empty = ''
+      local stack_get
+      do
+        local names
+        local depth
+        stack_init =
+          function()
+            names = { }
+            depth = 1
+          end
+        stack_get =
+          function()
+            return names[depth]
+          end
+        stack_add =
+          function(prefix, name)
+            depth = depth + 1
+            names[depth] = { prefix = prefix, name = name }
+          end
+        stack_remove =
+          function()
+            depth = depth - 1
+          end
+      end
+      local get_caller_prefix =
+        function()
+          local name_rec = stack_get()
+          if not name_rec then
+            return empty
+          end
+          return name_rec.prefix
+        end
+      do
+        local prefix_name_capture = '^(.+%.)([^%.]+)$'
+        split_name =
+          function(qualified_name)
+            local prefix, name =
+              str_match(qualified_name, prefix_name_capture)
+            if not prefix then
+              prefix = empty
+              if str_find(qualified_name, '%.') then
+                name = empty
+              else
+                name = qualified_name
+              end
+            end
+            return prefix, name
+          end
+      end
+      local apply_rel_prefix
+      do
+        local uplevel_capture = '(.+%.)[^%.]-%.$'
+        apply_rel_prefix =
+          function(base_prefix, rel_prefix)
+            while (str_sub(rel_prefix, 1, 2) == '^.') do
+              if (base_prefix == empty) then
+                error("Link is outside of caller's prefix.")
+              end
+              base_prefix =
+                str_match(base_prefix, uplevel_capture) or empty
+              rel_prefix = str_sub(rel_prefix, 3)
+            end
+            return base_prefix .. rel_prefix
+          end
+      end
+      local get_require_name =
+        function(qualified_name)
+          local caller_prefix
+          local is_absolute_name =
+            (str_sub(qualified_name, 1, 2) == '!.')
+          if is_absolute_name then
+            qualified_name = str_sub(qualified_name, 3)
+            caller_prefix = base_prefix
+          else
+            caller_prefix = get_caller_prefix()
+          end
+          local prefix, name = split_name(qualified_name)
+          prefix = apply_rel_prefix(caller_prefix, prefix)
+          return prefix .. name
+        end
+      request =
+        function(qualified_name)
+          local require_name = get_require_name(qualified_name)
+          stack_add(split_name(require_name))
+          local results = tbl_pack(require(require_name))
+          stack_remove()
+          return tbl_unpack(results)
+        end
+    end
+    do
+      local our_require_name = (...)
+      base_prefix = split_name(our_require_name)
+      _G['request'] = request
+      stack_init()
+      stack_add(empty, our_require_name)
+      request('!.system.install_is_functions')()
+      request('!.system.install_assert_functions')()
+      _G['new'] = request('!.table.new')
+      stack_remove()
+    end
+  end
+package.preload['workshop.concepts.indent'] =
+  function(...)
+    local get_indent_level =
+      function(me)
+        return me[2]:get_value()
+      end
+    local set_indent_level =
+      function(me, level)
+        me[2]:set_value(level)
+      end
+    local to_string
+    do
+      local str_rep = string.rep
+      to_string =
+        function(me)
+          return str_rep(me[1], me[2]:get_value())
+        end
+    end
+    local inc =
+      function(me)
+        set_indent_level(me, get_indent_level(me) + 1)
+      end
+    local dec =
+      function(me)
+        set_indent_level(me, get_indent_level(me) - 1)
+      end
+    local interface
+    local create
+    do
+      local range_point_class = request('!.concepts.range_point')
+      local attach_methods = request('!.table.attach_methods')
+      create =
+        function(indent_chunk, min_indent, max_indent)
+          local range_point =
+            range_point_class.create(min_indent, max_indent)
+          local me = { indent_chunk, range_point }
+          attach_methods(me, interface)
+          return me
+        end
+    end
+    interface =
+      {
+        create = create,
+        get_indent_level = get_indent_level,
+        set_indent_level = set_indent_level,
+        to_string = to_string,
+        inc = inc,
+        dec = dec,
+      }
+    return interface
+  end
+package.preload['workshop.concepts.padded_index'] =
+  function(...)
+    local to_string
+    do
+      local str_format = string.format
+      to_string =
+        function(me, index)
+          return str_format(me[1], index)
+        end
+    end
+    local interface
+    local create
+    do
+      local is_natural = request('!.number.is_natural')
+      local get_num_dec_digits = request('!.number.get_num_dec_digits')
+      local int_to_str = tostring
+      local attach_methods = request('!.table.attach_methods')
+      create =
+        function(max_index)
+          assert(is_natural(max_index))
+          local zeroes_padding_format =
+            '%0' .. int_to_str(get_num_dec_digits(max_index)) .. 'd'
+          local me = { zeroes_padding_format }
+          attach_methods(me, interface)
+          return me
+        end
+    end
+    interface = { create = create, to_string = to_string }
+    return interface
+  end
+package.preload['workshop.concepts.range_point'] =
+  function(...)
+    local get_min_value =
+      function(me)
+        return me[1]
+      end
+    local get_max_value =
+      function(me)
+        return me[2]
+      end
+    local get_value
+    local set_value
+    do
+      local constrain = request('!.number.constrain')
+      get_value =
+        function(me)
+          return constrain(me[3], me[1], me[2])
+        end
+      set_value =
+        function(me, value)
+          me[3] = constrain(value, me[1], me[2])
+        end
+    end
+    local interface
+    local create
+    do
+      local attach_methods = request('!.table.attach_methods')
+      create =
+        function(min_value, max_value)
+          local me = { min_value, max_value, min_value }
+          attach_methods(me, interface)
+          return me
+        end
+    end
+    interface =
+      {
+        create = create,
+        get_min_value = get_min_value,
+        get_max_value = get_max_value,
+        get_value = get_value,
+        set_value = set_value,
+      }
+    return interface
+  end
+package.preload['workshop.concepts.shell_command'] =
+  function(...)
+    local to_string
+    do
+      local quote = request('!.concepts.shell.quote')
+      local add_to_list = request('!.concepts.list.add_item')
+      local glue_words = request('!.concepts.words.to_string')
+      to_string =
+        function(me)
+          local words = { }
+          for _, token in ipairs(me) do
+            add_to_list(words, quote(token))
+          end
+          return glue_words(words)
+        end
+    end
+    local execute
+    do
+      local execute_shell_command = request('!.concepts.shell.execute')
+      execute =
+        function(me)
+          return execute_shell_command(to_string(me))
+        end
+    end
+    local interface
+    local create
+    do
+      local attach_methods = request('!.table.attach_methods')
+      create =
+        function(me)
+          assert_table(me)
+          for _, token in ipairs(me) do
+            assert_string(token)
+          end
+          attach_methods(me, interface)
+          return me
+        end
+    end
+    interface =
+      { create = create, to_string = to_string, execute = execute }
+    return interface
+  end
+package.preload['workshop.concepts.ascii.chars'] =
+  function(...)
+    local codes = request('codes')
+    local str_char = string.char
+    chars = { }
+    for name, code in pairs(codes) do
+      chars[name] = str_char(code)
+    end
+    return chars
+  end
+package.preload['workshop.concepts.ascii.codes'] =
+  function(...)
+    return
+      {
+        bell = 7,
+        backspace = 8,
+        tab = 9,
+        newline = 10,
+        vertical_tab = 11,
+        form_feed = 12,
+        carriage_return = 13,
+        space = 32,
+        delete = 127,
+        plus = 43,
+        minus = 45,
+        asterisk = 42,
+        slash = 47,
+        less_than = 60,
+        equals = 61,
+        greater_than = 62,
+        dot = 46,
+        comma = 44,
+        colon = 58,
+        semicolon = 59,
+        single_quote = 39,
+        double_quote = 34,
+        backtick = 96,
+        backslash = 92,
+        number_sign = 35,
+        question_mark = 63,
+        bang = 33,
+        percent = 37,
+        ampersand = 38,
+        dollar_sign = 36,
+        at_sign = 64,
+        caret = 94,
+        underscore = 95,
+        pipe = 124,
+        tilde = 126,
+        opening_paren = 40,
+        closing_paren = 41,
+        opening_bracket = 91,
+        closing_bracket = 93,
+        opening_brace = 123,
+        closing_brace = 125,
+      }
+  end
+package.preload['workshop.concepts.ascii.is_alnum'] =
+  function(...)
+    return
+      function(code)
+        return
+          ((code >= 65) and (code <= 90)) or
+          ((code >= 97) and (code <= 122)) or
+          ((code >= 48) and (code <= 57))
+      end
+  end
+package.preload['workshop.concepts.codec_itness.compile'] =
+  function(...)
+    local delimiters_writer = request('compile.delimiters_writer')
+    local data_writer = request('compile.data_writer')
+    return
+      function(node, output)
+        local delimiters_writer = delimiters_writer.create(output)
+        local data_writer = data_writer.create(output)
+        local compile
+        compile =
+          function(node)
+            if is_string(node) then
+              delimiters_writer:event('write_string')
+              data_writer:write_leaf(node)
+            elseif is_table(node) then
+              delimiters_writer:event('start_list')
+              data_writer:start_list()
+              for _, node in ipairs(node) do
+                compile(node)
+              end
+              delimiters_writer:event('end_list')
+              data_writer:end_list()
+            end
+          end
+        compile(node)
+        delimiters_writer:event('nothing')
+      end
+  end
+package.preload['workshop.concepts.codec_itness.parse'] =
+  function(...)
+    local syntax = request('syntax')
+    local read_token
+    do
+      local quote_open_char = syntax.quote_open_char
+      local quote_close_char = syntax.quote_close_char
+      local space_char = syntax.delimiters_space_char
+      local newline_char = syntax.delimiters_newline_char
+      local out_str_stream = request('!.concepts.streams.output.string')
+      read_token =
+        function(input)
+          local str_stream = out_str_stream.create()
+          local in_quotes = false
+          while true do
+            local char = input:read(1)
+            if (char == '') then
+              return str_stream:get_string()
+            end
+            if in_quotes then
+              if (char == quote_close_char) then
+                in_quotes = false
+              else
+                str_stream:write(char)
+              end
+            else
+              if (char == space_char) or (char == newline_char) then
+                local token = str_stream:get_string()
+                if (token ~= '') then
+                  return token
+                end
+              elseif (char == quote_open_char) then
+                in_quotes = true
+              else
+                str_stream:write(char)
+              end
+            end
+          end
+        end
+    end
+    local parse
+    do
+      local group_open_char = syntax.group_open_char
+      local group_close_char = syntax.group_close_char
+      local add_to_list = request('!.concepts.list.add_item')
+      parse =
+        function(input)
+          while true do
+            local token = read_token(input)
+            if (token == '') then
+              return
+            end
+            if (token == group_open_char) then
+              local result = { }
+              while true do
+                local node = parse(input)
+                if not node then
+                  break
+                end
+                add_to_list(result, node)
+              end
+              return result
+            elseif (token == group_close_char) then
+              return
+            else
+              return token
+            end
+          end
+        end
+    end
+    return parse
+  end
+package.preload['workshop.concepts.codec_itness.syntax'] =
+  function(...)
+    local chars = request('!.concepts.ascii.chars')
+    return
+      {
+        delimiters_space_char = chars.space,
+        delimiters_newline_char = chars.newline,
+        quote_open_char = chars.opening_bracket,
+        quote_close_char = chars.closing_bracket,
+        group_open_char = chars.opening_paren,
+        group_close_char = chars.closing_paren,
+      }
+  end
+package.preload['workshop.concepts.codec_itness.compile.data_writer'] =
+  function(...)
+    local syntax = request('^.syntax')
+    local start_list
+    do
+      local group_open_char = syntax.group_open_char
+      start_list =
+        function(me)
+          me[2]:write(group_open_char)
+        end
+    end
+    local end_list
+    do
+      local group_close_char = syntax.group_close_char
+      end_list =
+        function(me)
+          me[2]:write(group_close_char)
+        end
+    end
+    local write_leaf
+    do
+      local quote_open_char = syntax.quote_open_char
+      local quote_close_char = syntax.quote_close_char
+      local str_gsub = string.gsub
+      write_leaf =
+        function(me, str)
+          local in_quotes = false
+          local encode_str
+          do
+            local encode_char =
+              function(char)
+                local result = char
+                if not in_quotes then
+                  if (char ~= quote_close_char) then
+                    result = quote_open_char .. char
+                    in_quotes = true
+                  end
+                else
+                  if (char == quote_close_char) then
+                    result = quote_close_char .. char
+                    in_quotes = false
+                  end
+                end
+                return result
+              end
+            encode_str =
+              function(str)
+                if (str == '') then
+                  return quote_open_char .. quote_close_char
+                end
+                local result = str_gsub(str, me[1], encode_char)
+                if in_quotes then
+                  result = result .. quote_close_char
+                  in_quotes = false
+                end
+                return result
+              end
+          end
+          me[2]:write(encode_str(str))
+        end
+    end
+    local interface
+    local create
+    do
+      local syntax_chars_regexp
+      do
+        local get_values = request('!.table.get_values')
+        local charset_regexp = request('!.lua.regexp.charset')
+        syntax_chars_regexp = charset_regexp(get_values(syntax))
+      end
+      local attach_methods = request('!.table.attach_methods')
+      create =
+        function(output)
+          local me = { syntax_chars_regexp, output }
+          attach_methods(me, interface)
+          return me
+        end
+    end
+    interface =
+      {
+        create = create,
+        start_list = start_list,
+        end_list = end_list,
+        write_leaf = write_leaf,
+      }
+    return interface
+  end
+package.preload[
+  'workshop.concepts.codec_itness.compile.delimiters_writer'
+] =
+  function(...)
+    local empty_func =
+      function(me)
+      end
+    local syntax = request('^.syntax')
+    local space = syntax.delimiters_space_char
+    local newline = syntax.delimiters_newline_char
+    local emit_space
+    local emit_indent
+    do
+      local emit =
+        function(me, str)
+          if (str == '') then
+            return
+          end
+          me[4]:write(str)
+          me[2] = false
+        end
+      emit_space =
+        function(me)
+          emit(me, space)
+        end
+      emit_indent =
+        function(me)
+          if not me[2] then
+            emit(me, newline)
+            me[2] = true
+          end
+          emit(me, me[3]:to_string())
+        end
+    end
+    local events_map =
+      {
+        ['nothing'] =
+          {
+            ['nothing'] = empty_func,
+            ['write_string'] = empty_func,
+            ['start_list'] = empty_func,
+            ['end_list'] = empty_func,
+          },
+        ['write_string'] =
+          {
+            ['nothing'] = empty_func,
+            ['write_string'] = emit_space,
+            ['start_list'] = emit_indent,
+            ['end_list'] = emit_space,
+          },
+        ['start_list'] =
+          {
+            ['nothing'] = empty_func,
+            ['write_string'] = emit_space,
+            ['start_list'] = emit_indent,
+            ['end_list'] = empty_func,
+          },
+        ['end_list'] =
+          {
+            ['nothing'] = emit_indent,
+            ['write_string'] = emit_indent,
+            ['start_list'] = emit_indent,
+            ['end_list'] = emit_indent,
+          },
+      }
+    local event =
+      function(me, cur_event)
+        local prev_event = me[1]
+        local indent = me[3]
+        local is_on_empty_line = me[2]
+        if (prev_event ~= 'nothing') then
+          is_on_empty_line = false
+        end
+        if (cur_event == 'end_list') then
+          indent:dec()
+        end
+        events_map[prev_event][cur_event](me)
+        if (cur_event == 'start_list') then
+          indent:inc()
+        end
+        prev_event = cur_event
+        me[1] = prev_event
+        me[2] = is_on_empty_line
+      end
+    local create
+    local interface
+    do
+      local indent_chunk = '  '
+      local min_indent = 0
+      local max_indent = 60
+      local indent_class = request('!.concepts.indent')
+      local attach_methods = request('!.table.attach_methods')
+      create =
+        function(output)
+          local indent =
+            indent_class.create(indent_chunk, min_indent, max_indent)
+          local me =
+            { [1] = 'nothing', [2] = true, [3] = indent, [4] = output }
+          attach_methods(me, interface)
+          return me
+        end
+    end
+    interface = { create = create, event = event }
+    return interface
+  end
+package.preload['workshop.concepts.coder_graphviz.compile'] =
+  function(...)
+    local get_num_entries = request('!.table.get_num_entries')
+    local writer = request('writer')
+    local ordered_pass = request('!.table.ordered_pass')
+    local get_chains = request('!.mechs.graph.get_chains')
+    return
+      function(graph, output)
+        local labels = graph[1]
+        local links = graph[2]
+        local num_nodes = get_num_entries(labels)
+        local writer = writer.create(output, num_nodes)
+        writer:start_graph()
+        for index, label in ordered_pass(labels) do
+          writer:node(index, label)
+        end
+        do
+          local chains = get_chains(links)
+          if (#chains == 0) then
+            goto next
+          end
+          writer:empty_line()
+          for _, chain in ipairs(chains) do
+            writer:chain(chain)
+          end
+          ::next::
+        end
+        writer:end_graph()
+      end
+  end
+package.preload['workshop.concepts.coder_graphviz.writer'] =
+  function(...)
+    local syntels = request('writer.syntels')
+    local empty_line =
+      function(me)
+        me[1]:empty_line()
+      end
+    local quote =
+      function(str)
+        return syntels.quote .. str .. syntels.quote
+      end
+    local start_graph =
+      function(me, graph_name)
+        local tokens = me[1]
+        tokens:write(syntels.kw_digraph)
+        if graph_name then
+          tokens:write(quote(graph_name))
+        end
+        tokens:end_line()
+        tokens:write(syntels.start_graph)
+        tokens:end_line()
+      end
+    local end_graph =
+      function(me)
+        local tokens = me[1]
+        tokens:end_line()
+        tokens:write(syntels.end_graph)
+        tokens:end_line()
+      end
+    local get_node_name =
+      function(me, index)
+        return '_' .. me[2]:to_string(index)
+      end
+    local node =
+      function(me, index, label)
+        local tokens = me[1]
+        tokens:write(get_node_name(me, index))
+        tokens:write(syntels.start_attr)
+        tokens:write(syntels.kw_label)
+        tokens:write(syntels.assign)
+        tokens:write(quote(label))
+        tokens:write(syntels.end_attr)
+        tokens:write(syntels.end_statement)
+        tokens:end_line()
+      end
+    local chain =
+      function(me, chain)
+        local tokens = me[1]
+        local num_nodes = #chain
+        if (num_nodes <= 1) then
+          return
+        end
+        tokens:write(get_node_name(me, chain[1]))
+        for node_idx = 2, num_nodes do
+          tokens:write(syntels.arrow)
+          tokens:write(get_node_name(me, chain[node_idx]))
+        end
+        tokens:write(syntels.end_statement)
+        tokens:end_line()
+      end
+    local interface
+    do
+      local create
+      do
+        local attach_methods = request('!.table.attach_methods')
+        local tokens_writer = request('writer.tokens_writer')
+        local index_serializer = request('!.concepts.padded_index')
+        create =
+          function(output, num_nodes)
+            local me =
+              {
+                tokens_writer.create(output),
+                index_serializer.create(num_nodes),
+              }
+            attach_methods(me, interface)
+            return me
+          end
+      end
+      interface =
+        {
+          create = create,
+          empty_line = empty_line,
+          start_graph = start_graph,
+          end_graph = end_graph,
+          node = node,
+          chain = chain,
+        }
+    end
+    return interface
+  end
+package.preload['workshop.concepts.coder_graphviz.writer.spaces'] =
+  function(...)
+    local ascii_chars = request('!.concepts.ascii.chars')
+    return
+      {
+        space = ascii_chars.space,
+        tab = ascii_chars.tab,
+        newline = ascii_chars.newline,
+      }
+  end
+package.preload['workshop.concepts.coder_graphviz.writer.syntels'] =
+  function(...)
+    local ascii_chars = request('!.concepts.ascii.chars')
+    return
+      {
+        kw_digraph = 'digraph',
+        kw_label = 'label',
+        arrow = '->',
+        quote = ascii_chars.double_quote,
+        assign = ascii_chars.equals,
+        end_statement = ascii_chars.semicolon,
+        start_graph = ascii_chars.opening_brace,
+        end_graph = ascii_chars.closing_brace,
+        start_attr = ascii_chars.opening_bracket,
+        end_attr = ascii_chars.closing_bracket,
+      }
+  end
+package.preload['workshop.concepts.coder_graphviz.writer.tokens_writer'] =
+  function(...)
+    local spaces = request('spaces')
+    local syntels = request('syntels')
+    local end_line
+    local empty_line
+    do
+      local line_separator = spaces.newline
+      end_line =
+        function(me)
+          if (me[2] == 0) then
+            return
+          end
+          me[1]:write(line_separator)
+          me[2] = 0
+          me[3] = ''
+        end
+      empty_line =
+        function(me)
+          end_line(me)
+          me[1]:write(line_separator)
+        end
+    end
+    local indent_chunk = '   '
+    local write
+    do
+      local item_separator = spaces.space
+      local sep_len = #item_separator
+      local is_alnum = request('!.concepts.ascii.is_alnum')
+      local str_sub = string.sub
+      local str_byte = string.byte
+      local ends_with = request('!.string.ends_with')
+      local wrapping_len = 53
+      local arrow = syntels.arrow
+      local end_statement = syntels.end_statement
+      local start_graph = syntels.start_graph
+      local end_graph = syntels.end_graph
+      write =
+        function(me, token)
+          local output = me[1]
+          local line_len = me[2]
+          local prev_token = me[3]
+          local indent = me[4]
+          if (token == end_graph) then
+            indent:dec()
+          end
+          if (line_len == 0) then
+            output:write(indent:to_string())
+          end
+          if
+            (line_len > wrapping_len) and
+            ((prev_token == arrow) or (prev_token == end_statement))
+          then
+            end_line(me)
+            output:write(indent:to_string())
+            output:write(indent_chunk)
+          else
+            local write_sep = false
+            if (prev_token ~= '') then
+              local prev_char_code =
+                str_byte(str_sub(prev_token, -1, -1))
+              local next_char_code = str_byte(str_sub(token, 1, 1))
+              write_sep =
+                (is_alnum(prev_char_code) and is_alnum(next_char_code)) or
+                (
+                  (token ~= end_statement) and
+                  not ends_with(prev_token, item_separator)
+                )
+            end
+            if write_sep then
+              output:write(item_separator)
+              me[2] = me[2] + sep_len
+            end
+          end
+          output:write(token)
+          if (token == start_graph) then
+            indent:inc()
+          end
+          me[2] = me[2] + #token
+          me[3] = token
+        end
+    end
+    local interface
+    do
+      local create
+      do
+        local indent_class = request('!.concepts.indent')
+        local min_indent = 0
+        local max_indent = 99
+        local attach_methods = request('!.table.attach_methods')
+        create =
+          function(base_output)
+            local indent =
+              indent_class.create(indent_chunk, min_indent, max_indent)
+            local me = { base_output, 0, '', indent }
+            attach_methods(me, interface)
+            return me
+          end
+      end
+      interface =
+        {
+          create = create,
+          end_line = end_line,
+          empty_line = empty_line,
+          write = write,
+        }
+    end
+    return interface
+  end
+package.preload['workshop.concepts.coder_mmd.compile'] =
+  function(...)
+    local writer = request('writer')
+    local get_chains = request('!.mechs.graph.get_chains')
+    return
+      function(graph, output)
+        local labels = graph[1]
+        local links = graph[2]
+        local writer = writer.create(output, #labels)
+        writer:start_graph()
+        for index, label in ipairs(labels) do
+          writer:node(index, label)
+        end
+        writer:empty_line()
+        for _, chain in ipairs(get_chains(links)) do
+          writer:chain(chain)
+        end
+        writer:end_graph()
+      end
+  end
+package.preload['workshop.concepts.coder_mmd.writer'] =
+  function(...)
+    local syntels = request('writer.syntels')
+    local empty_line =
+      function(me)
+        me[1]:empty_line()
+      end
+    local quote =
+      function(str)
+        return syntels.quote .. str .. syntels.quote
+      end
+    local start_graph =
+      function(me)
+        local tokens = me[1]
+        tokens:write(syntels.kw_flowchart)
+        tokens:write(syntels.topdown)
+        tokens:end_line()
+      end
+    local end_graph =
+      function(me)
+        me[1]:end_line()
+      end
+    local get_node_name =
+      function(me, index)
+        return '_' .. me[2]:to_string(index)
+      end
+    local node =
+      function(me, index, label)
+        local tokens = me[1]
+        tokens:write(get_node_name(me, index))
+        tokens:write(syntels.start_attr)
+        tokens:write(quote(label))
+        tokens:write(syntels.end_attr)
+        tokens:end_line()
+      end
+    local chain =
+      function(me, chain)
+        local tokens = me[1]
+        local num_nodes = #chain
+        if (num_nodes <= 1) then
+          return
+        end
+        tokens:write(get_node_name(me, chain[1]))
+        for node_idx = 2, num_nodes do
+          tokens:write(syntels.arrow)
+          tokens:write(get_node_name(me, chain[node_idx]))
+        end
+        tokens:end_line()
+      end
+    local interface
+    do
+      local create
+      do
+        local attach_methods = request('!.table.attach_methods')
+        local tokens_writer = request('writer.tokens_writer')
+        local index_serializer = request('!.concepts.padded_index')
+        create =
+          function(output, num_nodes)
+            local me =
+              {
+                tokens_writer.create(output),
+                index_serializer.create(num_nodes),
+              }
+            attach_methods(me, interface)
+            return me
+          end
+      end
+      interface =
+        {
+          create = create,
+          empty_line = empty_line,
+          start_graph = start_graph,
+          end_graph = end_graph,
+          node = node,
+          chain = chain,
+        }
+    end
+    return interface
+  end
+package.preload['workshop.concepts.coder_mmd.writer.spaces'] =
+  function(...)
+    local ascii_chars = request('!.concepts.ascii.chars')
+    return { space = ascii_chars.space, newline = ascii_chars.newline }
+  end
+package.preload['workshop.concepts.coder_mmd.writer.syntels'] =
+  function(...)
+    return
+      {
+        kw_flowchart = 'flowchart',
+        topdown = 'TD',
+        arrow = '-->',
+        quote = '"',
+        start_attr = '[',
+        end_attr = ']',
+      }
+  end
+package.preload['workshop.concepts.coder_mmd.writer.tokens_writer'] =
+  function(...)
+    local spaces = request('spaces')
+    local syntels = request('syntels')
+    local end_line =
+      function(me)
+        if (me[2] == 0) then
+          return
+        end
+        me[1]:write(spaces.newline)
+        me[2] = 0
+        me[3] = ''
+      end
+    local empty_line =
+      function(me)
+        end_line(me)
+        me[1]:write(spaces.newline)
+      end
+    local write
+    do
+      local item_separator = spaces.space
+      local sep_len = #item_separator
+      local is_alnum = request('!.concepts.ascii.is_alnum')
+      local str_sub = string.sub
+      local str_byte = string.byte
+      local ends_with = request('!.string.ends_with')
+      local wrapping_len = 53
+      local arrow = syntels.arrow
+      local kw_flowchart = syntels.kw_flowchart
+      write =
+        function(me, token)
+          local output_stream = me[1]
+          local line_len = me[2]
+          local prev_token = me[3]
+          local indent = me[4]
+          if (line_len == 0) then
+            output_stream:write(indent:to_string())
+          end
+          if (line_len > wrapping_len) and (token == arrow) then
+            end_line(me)
+            output_stream:write(indent:to_string())
+            output_stream:write(prev_token)
+          end
+          do
+            local write_sep = false
+            if (prev_token ~= '') then
+              local prev_char_code =
+                str_byte(str_sub(prev_token, -1, -1))
+              local next_char_code = str_byte(str_sub(token, 1, 1))
+              write_sep =
+                (is_alnum(prev_char_code) and is_alnum(next_char_code)) or
+                ((prev_token == arrow) or (token == arrow))
+            end
+            if write_sep then
+              output_stream:write(item_separator)
+              me[2] = me[2] + sep_len
+            end
+          end
+          output_stream:write(token)
+          if (token == kw_flowchart) then
+            indent:inc()
+          end
+          me[2] = me[2] + #token
+          me[3] = token
+        end
+    end
+    local interface
+    local create
+    do
+      local indent_class = request('!.concepts.indent')
+      local indent_chunk = '  '
+      local min_indent = 0
+      local max_indent = 99
+      local attach_methods = request('!.table.attach_methods')
+      create =
+        function(output)
+          assert_table(output)
+          local indent =
+            indent_class.create(indent_chunk, min_indent, max_indent)
+          local me = { output, 0, '', indent }
+          attach_methods(me, interface)
+          return me
+        end
+    end
+    interface =
+      {
+        create = create,
+        end_line = end_line,
+        empty_line = empty_line,
+        write = write,
+      }
+    return interface
+  end
+package.preload['workshop.concepts.coder_tgf.compile'] =
+  function(...)
+    local ascii_chars = request('!.concepts.ascii.chars')
+    local index_serializer = request('!.concepts.padded_index')
+    local output
+    local write_rec
+    do
+      local field_separator = ascii_chars.space
+      local record_separator = ascii_chars.newline
+      local list_to_str = request('!.concepts.list.to_string')
+      write_rec =
+        function(rec)
+          output:write(
+            list_to_str(rec, field_separator) .. record_separator
+          )
+        end
+    end
+    local write_label =
+      function(name, label)
+        write_rec({ name, label })
+      end
+    local write_sections_delimiter
+    do
+      local parts_delim = ascii_chars.number_sign
+      write_sections_delimiter =
+        function()
+          write_rec({ parts_delim })
+        end
+    end
+    local write_link =
+      function(src_name, dest_name)
+        write_rec({ src_name, dest_name })
+      end
+    local get_node_name =
+      function(index)
+        return index_serializer:to_string(index)
+      end
+    return
+      function(graph, arg_output)
+        local labels = graph[1]
+        local links = graph[2]
+        local num_nodes = #labels
+        index_serializer = index_serializer.create(num_nodes)
+        output = arg_output
+        for index, label in ipairs(labels) do
+          write_label(get_node_name(index), label)
+        end
+        write_sections_delimiter()
+        for src_instruction_index = 1, #labels do
+          local next_ones = links[src_instruction_index]
+          if not next_ones then
+            goto next
+          end
+          local src_name = get_node_name(src_instruction_index)
+          for _, dest_instruction_index in ipairs(next_ones) do
+            write_link(src_name, get_node_name(dest_instruction_index))
+          end
+          ::next::
+        end
+      end
+  end
+package.preload['workshop.concepts.list.add_item'] =
+  function(...)
+    local tbl_insert = table.insert
+    return
+      function(OurList, item)
+        tbl_insert(OurList, item)
+      end
+  end
+package.preload['workshop.concepts.list.add_list'] =
+  function(...)
+    local tbl_move = table.move
+    return
+      function(OurList, AnotherList)
+        assert(OurList ~= AnotherList)
+        tbl_move(AnotherList, 1, #AnotherList, #OurList + 1, OurList)
+      end
+  end
+package.preload['workshop.concepts.list.select_seg'] =
+  function(...)
+    local is_natural = request('!.number.is_natural')
+    local tbl_move = table.move
+    return
+      function(list, start_idx, len)
+        assert(is_natural(start_idx))
+        assert(is_natural(len))
+        local stop_idx = start_idx + len - 1
+        local result = { }
+        tbl_move(list, start_idx, stop_idx, 1, result)
+        return result
+      end
+  end
+package.preload['workshop.concepts.list.to_string'] =
+  function(...)
+    local tbl_concat = table.concat
+    return
+      function(list, separator_str)
+        assert_table(list)
+        separator_str = separator_str or ''
+        assert_string(separator_str)
+        return tbl_concat(list, separator_str)
+      end
+  end
+package.preload['workshop.concepts.lua.number_type_names'] =
+  function(...)
+    return { 'integer', 'float' }
+  end
+package.preload['workshop.concepts.lua.type_names'] =
+  function(...)
+    return
+      {
+        'nil',
+        'boolean',
+        'number',
+        'string',
+        'function',
+        'thread',
+        'userdata',
+        'table',
+      }
+  end
+package.preload[
+  'workshop.concepts.lua_bytecode_decompiler.bytecode_from_function'
+] =
+  function(...)
+    local str_dump = string.dump
+    local strip = true
+    return
+      function(lua_func)
+        return str_dump(lua_func, strip)
+      end
+  end
+package.preload[
+  'workshop.concepts.lua_bytecode_decompiler.bytecode_from_source'
+] =
+  function(...)
+    local split_shebang = request('!.concepts.shell.split_shebang')
+    local g_load = _G.load
+    local bytecode_from_function = request('bytecode_from_function')
+    return
+      function(source_code_str)
+        local shebang_str, source_code_str =
+          split_shebang(source_code_str)
+        local lua_func = g_load(source_code_str)
+        if not lua_func then
+          return
+        end
+        return bytecode_from_function(lua_func)
+      end
+  end
+package.preload[
+  'workshop.concepts.lua_bytecode_decompiler.listing_from_bytecode'
+] =
+  function(...)
+    local get_listing = request('listing_from_bytecode.get_listing')
+    local input_string_stream =
+      request('!.concepts.streams.input.string')
+    local input_lines_stream = request('!.concepts.streams.input.lines')
+    local parse_listing = request('listing_from_bytecode.parse_listing')
+    return
+      function(bytecode_str)
+        local listing_str = get_listing(bytecode_str)
+        local input_lines
+        do
+          local input = input_string_stream.create(listing_str)
+          input_lines = input_lines_stream.create(input)
+        end
+        return parse_listing(input_lines)
+      end
+  end
+package.preload[
+  'workshop.concepts.lua_bytecode_decompiler.listing_from_bytecode.get_listing'
+] =
+  function(...)
+    local os_tmpname = os.tmpname
+    local file_from_str = request('!.convert.file_from_str')
+    local get_cmd_decompile =
+      request('!.mechs.cmdline.get_cmd_decompile_lua_bytecode')
+    local remove_file = request('!.file_system.file.remove')
+    return
+      function(bytecode_str)
+        local bytecode_file_name = os_tmpname()
+        file_from_str(bytecode_file_name, bytecode_str)
+        local command = get_cmd_decompile(bytecode_file_name)
+        local is_ok, results = command:execute()
+        remove_file(bytecode_file_name)
+        if not is_ok then
+          return ''
+        end
+        return results.output
+      end
+  end
+package.preload[
+  'workshop.concepts.lua_bytecode_decompiler.listing_from_bytecode.parse_listing'
+] =
+  function(...)
+    local parse_line
+    do
+      local space
+      local tab
+      local comment_char
+      do
+        local ascii_chars = request('!.concepts.ascii.chars')
+        space = ascii_chars.space
+        tab = ascii_chars.tab
+        comment_char = ascii_chars.semicolon
+      end
+      local cleanup_spaces
+      do
+        local str_gsub = string.gsub
+        local str_trim = request('!.string.trim')
+        cleanup_spaces =
+          function(str)
+            str = str_gsub(str, tab, space)
+            str = str_gsub(str, space .. space .. '+', space)
+            return str_trim(str)
+          end
+      end
+      local str_find = string.find
+      local str_sub = string.sub
+      local str_split = request('!.string.split')
+      local tbl_remove = table.remove
+      parse_line =
+        function(str)
+          local comment_pos = str_find(str, comment_char)
+          if comment_pos then
+            str = str_sub(str, 1, comment_pos - 1)
+          end
+          local instruction = str_split(cleanup_spaces(str), space)
+          tbl_remove(instruction, 1)
+          tbl_remove(instruction, 1)
+          return instruction
+        end
+    end
+    local add_to_list = request('!.concepts.list.add_item')
+    local parse_closure =
+      function(input_lines)
+        input_lines:read()
+        input_lines:read()
+        local is_ok, opcode_line = input_lines:read()
+        if not is_ok then
+          return false
+        end
+        local instructions = { }
+        while true do
+          if (opcode_line == '') then
+            break
+          end
+          add_to_list(instructions, parse_line(opcode_line))
+          is_ok, opcode_line = input_lines:read()
+          if not is_ok then
+            break
+          end
+        end
+        return true, instructions
+      end
+    return
+      function(input_lines)
+        local closures = { }
+        input_lines:read()
+        while true do
+          local is_ok, closure = parse_closure(input_lines)
+          if not is_ok then
+            break
+          end
+          add_to_list(closures, closure)
+        end
+        return closures
+      end
+  end
+package.preload['workshop.concepts.path_name.get_host_dir'] =
+  function(...)
+    local self_dir = request('syntels').self_dir
+    local is_directory = request('is_directory')
+    local is_absolute = request('is_absolute')
+    local select_seg = request('!.concepts.list.select_seg')
+    local add_to_list = request('!.concepts.list.add_item')
+    return
+      function(pathname)
+        local host_dir
+        local host_dir_end_idx
+        if is_directory(pathname) then
+          host_dir_end_idx = #pathname - 2
+        else
+          host_dir_end_idx = #pathname - 1
+        end
+        if (host_dir_end_idx <= 0) then
+          if is_absolute(pathname) then
+            host_dir = { '' }
+          else
+            host_dir = { self_dir }
+          end
+        else
+          host_dir = select_seg(pathname, 1, host_dir_end_idx)
+        end
+        add_to_list(host_dir, '')
+        return host_dir
+      end
+  end
+package.preload['workshop.concepts.path_name.get_host_dir_str'] =
+  function(...)
+    local pathname_from_str = request('pathname_from_str')
+    local pathname_to_str = request('pathname_to_str')
+    local get_host_dir = request('get_host_dir')
+    return
+      function(pathname)
+        return
+          pathname_to_str(get_host_dir(pathname_from_str(pathname)))
+      end
+  end
+package.preload['workshop.concepts.path_name.is_absolute'] =
+  function(...)
+    return
+      function(pathname)
+        return (pathname[1] == '')
+      end
+  end
+package.preload['workshop.concepts.path_name.is_directory'] =
+  function(...)
+    local self_dir
+    local upper_dir
+    do
+      local syntels = request('syntels')
+      self_dir = syntels.self_dir
+      upper_dir = syntels.upper_dir
+    end
+    return
+      function(pathname)
+        local last_node = pathname[#pathname]
+        return
+          (last_node == '') or
+          (last_node == self_dir) or
+          (last_node == upper_dir)
+      end
+  end
+package.preload['workshop.concepts.path_name.normalize'] =
+  function(...)
+    local pathname_from_str = request('pathname_from_str')
+    local pathname_to_str = request('pathname_to_str')
+    return
+      function(path_name)
+        return pathname_to_str(pathname_from_str(path_name))
+      end
+  end
+package.preload['workshop.concepts.path_name.pathname_from_str'] =
+  function(...)
+    local split_string = request('!.string.split')
+    local check_is_absolute = request('is_absolute')
+    local check_is_directory = request('is_directory')
+    local add_to_list = request('!.concepts.list.add_item')
+    local add_list = request('!.concepts.list.add_list')
+    local empty = ''
+    local sep
+    local self_dir
+    do
+      local syntels = request('syntels')
+      sep = syntels.separator
+      self_dir = syntels.self_dir
+    end
+    return
+      function(path_name)
+        assert_string(path_name)
+        if (path_name == empty) then
+          error('Empty pathname.')
+        end
+        local is_absolute
+        local is_directory
+        local names = { }
+        do
+          local segments = split_string(path_name .. sep, sep)
+          is_absolute = check_is_absolute(segments)
+          is_directory = check_is_directory(segments)
+          for _, segment in ipairs(segments) do
+            if (segment ~= empty) and (segment ~= self_dir) then
+              add_to_list(names, segment)
+            end
+          end
+        end
+        if (#names == 0) and not is_absolute then
+          add_to_list(names, self_dir)
+        end
+        local result = { }
+        if is_absolute then
+          add_to_list(result, empty)
+        end
+        add_list(result, names)
+        if is_directory then
+          add_to_list(result, empty)
+        end
+        return result
+      end
+  end
+package.preload['workshop.concepts.path_name.pathname_to_str'] =
+  function(...)
+    local sep = request('syntels').separator
+    local clean_pathname
+    do
+      local clean_name
+      do
+        local ends_with = request('!.string.ends_with')
+        local str_sub = string.sub
+        clean_name =
+          function(name)
+            local sep_len = #sep
+            while ends_with(name, sep) do
+              name = str_sub(name, 1, -(sep_len + 1))
+            end
+            return name
+          end
+      end
+      local add_to_list = request('!.concepts.list.add_item')
+      clean_pathname =
+        function(pathname)
+          local Result = { }
+          for _, name in ipairs(pathname) do
+            add_to_list(Result, clean_name(name))
+          end
+          return Result
+        end
+    end
+    local list_to_str = request('!.concepts.list.to_string')
+    return
+      function(pathname)
+        return list_to_str(clean_pathname(pathname), sep)
+      end
+  end
+package.preload['workshop.concepts.path_name.syntels'] =
+  function(...)
+    return { separator = '/', self_dir = '.', upper_dir = '..' }
+  end
+package.preload['workshop.concepts.shell.execute'] =
+  function(...)
+    local get_is_aborted =
+      function(result_type_code)
+        if (result_type_code == 'signal') then
+          return true
+        elseif (result_type_code == 'exit') then
+          return false
+        else
+          error('Unknown termination status.')
+        end
+      end
+    local os_tmpname = os.tmpname
+    local os_execute = os.execute
+    local file_to_str = request('!.convert.file_to_str')
+    local os_remove = os.remove
+    return
+      function(command)
+        local output_filename = os_tmpname()
+        local error_filename = os_tmpname()
+        local shell_command =
+          command ..
+          ' ' ..
+          '1>' ..
+          output_filename ..
+          ' ' ..
+          '2>' ..
+          error_filename
+        local _, result_type_code, result_code =
+          os_execute(shell_command)
+        local result =
+          {
+            result_code = result_code,
+            is_aborted = get_is_aborted(result_type_code),
+            output = file_to_str(output_filename),
+            error = file_to_str(error_filename),
+          }
+        os_remove(output_filename)
+        os_remove(error_filename)
+        return (result.result_code == 0), result
+      end
+  end
+package.preload['workshop.concepts.shell.quote'] =
+  function(...)
+    local empty = ''
+    local single_quote
+    local backslash
+    do
+      local ascii_chars = request('!.concepts.ascii.chars')
+      single_quote = ascii_chars.single_quote
+      backslash = ascii_chars.backslash
+    end
+    local list_to_str = request('!.concepts.list.to_string')
+    local str_find = string.find
+    local needs_quoting
+    do
+      local special_chars_regexp
+      local starts_with_comment_regexp
+      do
+        local quote_regexp = request('!.lua.regexp.quote')
+        local charset_regexp = request('!.lua.regexp.charset')
+        do
+          local special_chars = request('quote.special_chars')
+          special_chars_regexp = charset_regexp(special_chars)
+        end
+        do
+          local space_chars = request('quote.space_chars')
+          local space_chars_str = list_to_str(space_chars)
+          local comment_char = '#'
+          starts_with_comment_regexp =
+            '^' .. charset_regexp(space_chars) .. '+' .. comment_char
+        end
+      end
+      needs_quoting =
+        function(str)
+          return
+            (str == empty) or
+            not is_nil(str_find(str, special_chars_regexp)) or
+            not is_nil(str_find(str, starts_with_comment_regexp))
+        end
+    end
+    local split_string = request('!.string.split')
+    local add_to_list = request('!.concepts.list.add_item')
+    local quote
+    quote =
+      function(str)
+        assert_string(str)
+        if not needs_quoting(str) then
+          return str
+        end
+        if not str_find(str, single_quote) then
+          return single_quote .. str .. single_quote
+        end
+        str = str .. single_quote
+        local raw_items = split_string(str, single_quote)
+        local items = { }
+        for _, item in ipairs(raw_items) do
+          local quoted_item
+          if (item == empty) then
+            quoted_item = empty
+          else
+            quoted_item = quote(item)
+          end
+          add_to_list(items, quoted_item)
+        end
+        return list_to_str(items, backslash .. single_quote)
+      end
+    return quote
+  end
+package.preload['workshop.concepts.shell.split_shebang'] =
+  function(...)
+    local shebang_prefix = '#!'
+    local newline = request('!.concepts.ascii.chars').newline
+    local starts_with = request('!.string.starts_with')
+    local str_find = string.find
+    local str_sub = string.sub
+    return
+      function(str)
+        assert_string(str)
+        if not starts_with(str, shebang_prefix) then
+          return nil, str
+        end
+        local newline_pos = str_find(str, newline)
+        if not newline_pos then
+          return str, ''
+        end
+        local shebang_str = str_sub(str, 1, newline_pos - 1)
+        local rest_str = str_sub(str, newline_pos + 1)
+        return shebang_str, rest_str
+      end
+  end
+package.preload['workshop.concepts.shell.quote.space_chars'] =
+  function(...)
+    local ascii_chars = request('!.concepts.ascii.chars')
+    return { ascii_chars.tab, ascii_chars.space, ascii_chars.newline }
+  end
+package.preload['workshop.concepts.shell.quote.special_chars'] =
+  function(...)
+    local special_chars
+    do
+      local ascii_chars = request('!.concepts.ascii.chars')
+      local space_chars = request('space_chars')
+      local add_list = request('!.concepts.list.add_list')
+      special_chars =
+        {
+          ascii_chars.single_quote,
+          ascii_chars.double_quote,
+          ascii_chars.bang,
+          ascii_chars.dollar_sign,
+          ascii_chars.ampersand,
+          ascii_chars.asterisk,
+          ascii_chars.semicolon,
+          ascii_chars.backslash,
+          ascii_chars.caret,
+          ascii_chars.backtick,
+          ascii_chars.pipe,
+          ascii_chars.less_than,
+          ascii_chars.greater_than,
+          ascii_chars.opening_paren,
+          ascii_chars.closing_paren,
+          ascii_chars.opening_bracket,
+          ascii_chars.closing_bracket,
+          ascii_chars.opening_brace,
+          ascii_chars.closing_brace,
+        }
+      add_list(special_chars, space_chars)
+    end
+    return special_chars
+  end
+package.preload['workshop.concepts.streams.input.file'] =
+  function(...)
+    local open
+    do
+      local open_read = request('!.file_system.file.open_for_reading')
+      open =
+        function(me)
+          me[2] = open_read(me[1])
+        end
+    end
+    local close
+    do
+      local close_file = request('!.file_system.file.close')
+      close =
+        function(me)
+          close_file(me[2])
+        end
+    end
+    local read
+    do
+      local is_natural = request('!.number.is_natural')
+      read =
+        function(me, num_bytes)
+          assert_integer(num_bytes)
+          assert(num_bytes >= 0)
+          if (num_bytes == 0) then
+            return ''
+          end
+          local data_str = me[2]:read(num_bytes)
+          if is_nil(data_str) then
+            data_str = ''
+          end
+          return data_str
+        end
+    end
+    local interface
+    local create
+    do
+      local attach_methods = request('!.table.attach_methods')
+      create =
+        function(pathname)
+          assert_string(pathname)
+          local me = { pathname, 0 }
+          attach_methods(me, interface)
+          return me
+        end
+    end
+    interface =
+      { create = create, read = read, open = open, close = close }
+    return interface
+  end
+package.preload['workshop.concepts.streams.input.lines'] =
+  function(...)
+    local read
+    do
+      local newline = request('!.concepts.ascii.chars').newline
+      read =
+        function(me)
+          local input = me[1]
+          local char = input:read(1)
+          if (char == '') then
+            return false
+          end
+          local line = ''
+          while true do
+            if (char == newline) then
+              break
+            end
+            line = line .. char
+            char = input:read(1)
+            if (char == '') then
+              break
+            end
+          end
+          return true, line
+        end
+    end
+    local interface
+    local create
+    do
+      local attach_methods = request('!.table.attach_methods')
+      create =
+        function(base_stream)
+          assert_table(base_stream)
+          local me = { base_stream }
+          attach_methods(me, interface)
+          return me
+        end
+    end
+    interface = { create = create, read = read }
+    return interface
+  end
+package.preload['workshop.concepts.streams.input.string'] =
+  function(...)
+    local read
+    do
+      local min = math.min
+      local str_sub = string.sub
+      read =
+        function(me, num_bytes)
+          assert_integer(num_bytes)
+          assert(num_bytes >= 0)
+          if (num_bytes == 0) then
+            return ''
+          end
+          local start_pos = me[2]
+          local end_pos = min(start_pos + num_bytes - 1, #me[1])
+          me[2] = end_pos + 1
+          return str_sub(me[1], start_pos, end_pos)
+        end
+    end
+    local interface
+    local create
+    do
+      local attach_methods = request('!.table.attach_methods')
+      create =
+        function(str)
+          assert_string(str)
+          local me = { str, 1 }
+          attach_methods(me, interface)
+          return me
+        end
+    end
+    interface = { create = create, read = read }
+    return interface
+  end
+package.preload['workshop.concepts.streams.output.file'] =
+  function(...)
+    local open
+    do
+      local create_file = request('!.file_system.file.create')
+      local open_for_writing =
+        request('!.file_system.file.open_for_writing')
+      open =
+        function(me)
+          create_file(me[1], '')
+          me[2] = open_for_writing(me[1])
+        end
+    end
+    local close
+    do
+      local close_file = request('!.file_system.file.close')
+      close =
+        function(me)
+          close_file(me[2])
+        end
+    end
+    local write =
+      function(me, data_str)
+        assert_string(data_str)
+        me[2]:write(data_str)
+      end
+    local interface
+    local create
+    do
+      local attach_methods = request('!.table.attach_methods')
+      create =
+        function(pathname)
+          assert_string(pathname)
+          local me = { pathname, 0 }
+          attach_methods(me, interface)
+          return me
+        end
+    end
+    interface =
+      { create = create, write = write, open = open, close = close }
+    return interface
+  end
+package.preload['workshop.concepts.streams.output.string'] =
+  function(...)
+    local write
+    do
+      local add_to = request('!.concepts.list.add_item')
+      write =
+        function(me, data_str)
+          assert_string(data_str)
+          add_to(me, data_str)
+        end
+    end
+    local get_string
+    do
+      local list_to_string = request('!.concepts.list.to_string')
+      get_string =
+        function(me)
+          return list_to_string(me)
+        end
+    end
+    local interface
+    local create
+    do
+      local attach_methods = request('!.table.attach_methods')
+      create =
+        function()
+          local me = { }
+          attach_methods(me, interface)
+          return me
+        end
+    end
+    interface =
+      { create = create, write = write, get_string = get_string }
+    return interface
+  end
+package.preload['workshop.concepts.words.from_string'] =
+  function(...)
+    local str_gmatch = string.gmatch
+    local add_to_list = request('!.concepts.list.add_item')
+    return
+      function(str)
+        local words = { }
+        for word in str_gmatch(str, '%S+') do
+          add_to_list(words, word)
+        end
+        return words
+      end
+  end
+package.preload['workshop.concepts.words.to_string'] =
+  function(...)
+    local space = request('!.concepts.ascii.chars').space
+    local list_to_string = request('!.concepts.list.to_string')
+    return
+      function(words)
+        return list_to_string(words, space)
+      end
+  end
+package.preload['workshop.convert.file_from_str'] =
+  function(...)
+    return request('!.file_system.file.create')
+  end
+package.preload['workshop.convert.file_to_str'] =
+  function(...)
+    return request('!.file_system.file.to_string')
+  end
+package.preload['workshop.file_system.directory.create'] =
+  function(...)
+    local directory_exists = request('exists')
+    local get_mkdir_command = request('!.mechs.cmdline.get_cmd_mkdir')
+    return
+      function(dir_name)
+        assert_string(dir_name)
+        if directory_exists(dir_name) then
+          return true
+        end
+        get_mkdir_command(dir_name):execute()
+        if directory_exists(dir_name) then
+          return true
+        end
+        return false
+      end
+  end
+package.preload['workshop.file_system.directory.exists'] =
+  function(...)
+    local get_cmd_dir_exists =
+      request('!.mechs.cmdline.get_cmd_dir_exists')
+    return
+      function(dir_name)
+        return (get_cmd_dir_exists(dir_name):execute())
+      end
+  end
+package.preload['workshop.file_system.directory.recreate'] =
+  function(...)
+    local remove_dir = request('remove')
+    local create_dir = request('create')
+    return
+      function(dir_name)
+        return remove_dir(dir_name) and create_dir(dir_name)
+      end
+  end
+package.preload['workshop.file_system.directory.remove'] =
+  function(...)
+    local directory_exists = request('exists')
+    local get_rmdir_command = request('!.mechs.cmdline.get_cmd_rmdir')
+    return
+      function(dir_name)
+        assert_string(dir_name)
+        if not directory_exists(dir_name) then
+          return true
+        end
+        get_rmdir_command(dir_name):execute()
+        if not directory_exists(dir_name) then
+          return true
+        end
+        return false
+      end
+  end
+package.preload['workshop.file_system.file.close'] =
+  function(...)
+    local io_type = io.type
+    return
+      function(File)
+        local file_type = io_type(File)
+        if not is_string(file_type) then
+          return
+        end
+        if (file_type == 'closed file') then
+          return
+        end
+        File:close()
+      end
+  end
+package.preload['workshop.file_system.file.create'] =
+  function(...)
+    local get_dir_name =
+      request('!.concepts.path_name.get_host_dir_str')
+    local mkdir = request('!.file_system.directory.create')
+    local open_file = request('open')
+    local close_file = request('close')
+    return
+      function(pathname, contents)
+        assert_string(pathname)
+        assert_string(contents)
+        mkdir(get_dir_name(pathname))
+        local file = open_file(pathname, 'wb')
+        file:write(contents)
+        close_file(file)
+      end
+  end
+package.preload['workshop.file_system.file.exists'] =
+  function(...)
+    local get_cmd_file_exists =
+      request('!.mechs.cmdline.get_cmd_file_exists')
+    return
+      function(file_name)
+        return (get_cmd_file_exists(file_name):execute())
+      end
+  end
+package.preload['workshop.file_system.file.open'] =
+  function(...)
+    local default_mode = 'rb'
+    local io_open = io.open
+    return
+      function(pathname, mode)
+        assert_string(pathname)
+        mode = mode or default_mode
+        local file, err_msg = io_open(pathname, mode)
+        if not file then
+          error(err_msg, 2)
+        end
+        return file
+      end
+  end
+package.preload['workshop.file_system.file.open_for_reading'] =
+  function(...)
+    local open_file = request('open')
+    return
+      function(pathname)
+        return open_file(pathname, 'rb')
+      end
+  end
+package.preload['workshop.file_system.file.open_for_writing'] =
+  function(...)
+    local open_file = request('open')
+    return
+      function(pathname)
+        return open_file(pathname, 'w+b')
+      end
+  end
+package.preload['workshop.file_system.file.remove'] =
+  function(...)
+    local file_exists = request('exists')
+    local get_rmfile_command = request('!.mechs.cmdline.get_cmd_rmfile')
+    return
+      function(pathname)
+        assert_string(pathname)
+        if not file_exists(pathname) then
+          return true
+        end
+        get_rmfile_command(pathname):execute()
+        if not file_exists(pathname) then
+          return true
+        end
+        return false
+      end
+  end
+package.preload['workshop.file_system.file.to_string'] =
+  function(...)
+    local open_file = request('open')
+    local close_file = request('close')
+    return
+      function(pathname)
+        local file = open_file(pathname, 'rb')
+        local result = file:read('a')
+        close_file(file)
+        return result
+      end
+  end
+package.preload['workshop.lua.regexp.charset'] =
+  function(...)
+    local list_to_str = request('!.concepts.list.to_string')
+    local defuse = request('!.lua.regexp.quote')
+    local to_charset = request('to_charset')
+    return
+      function(chars)
+        return to_charset(defuse(list_to_str(chars)))
+      end
+  end
+package.preload['workshop.lua.regexp.magic_charset'] =
+  function(...)
+    local defused_magic_chars_str
+    do
+      local ascii = request('!.concepts.ascii.chars')
+      local magic_chars =
+        {
+          ascii.caret,
+          ascii.dollar_sign,
+          ascii.percent,
+          ascii.dot,
+          ascii.question_mark,
+          ascii.asterisk,
+          ascii.plus,
+          ascii.minus,
+          ascii.opening_paren,
+          ascii.closing_paren,
+          ascii.opening_bracket,
+          ascii.closing_bracket,
+        }
+      local list_to_str = request('!.concepts.list.to_string')
+      local str_gsub = string.gsub
+      defused_magic_chars_str =
+        str_gsub(list_to_str(magic_chars), '.', '%%%0')
+    end
+    local to_charset = request('to_charset')
+    return to_charset(defused_magic_chars_str)
+  end
+package.preload['workshop.lua.regexp.quote'] =
+  function(...)
+    local magic_charset = request('magic_charset')
+    local str_gsub = string.gsub
+    return
+      function(str)
+        return str_gsub(str, magic_charset, '%%%0')
+      end
+  end
+package.preload['workshop.lua.regexp.to_charset'] =
+  function(...)
+    return
+      function(str)
+        return '[' .. str .. ']'
+      end
+  end
+package.preload['workshop.mechs.cmdline.get_cmd_decompile_lua_bytecode'] =
+  function(...)
+    local normalize = request('!.concepts.path_name.normalize')
+    local shell_command = request('!.concepts.shell_command')
+    return
+      function(bytecode_file_name)
+        local command =
+          { 'luac', '-l', '-p', normalize(bytecode_file_name) }
+        return shell_command.create(command)
+      end
+  end
+package.preload['workshop.mechs.cmdline.get_cmd_dir_exists'] =
+  function(...)
+    local normalize = request('!.concepts.path_name.normalize')
+    local shell_command = request('!.concepts.shell_command')
+    return
+      function(pathname)
+        local command = { 'test', '-d', normalize(pathname) }
+        return shell_command.create(command)
+      end
+  end
+package.preload['workshop.mechs.cmdline.get_cmd_dot_to_svg'] =
+  function(...)
+    local normalize = request('!.concepts.path_name.normalize')
+    local shell_command = request('!.concepts.shell_command')
+    return
+      function(dot_pathname, svg_pathname)
+        local command =
+          {
+            'dot',
+            '-Tsvg',
+            normalize(dot_pathname),
+            '-o',
+            normalize(svg_pathname),
+          }
+        return shell_command.create(command)
+      end
+  end
+package.preload['workshop.mechs.cmdline.get_cmd_file_exists'] =
+  function(...)
+    local normalize = request('!.concepts.path_name.normalize')
+    local shell_command = request('!.concepts.shell_command')
+    return
+      function(pathname)
+        local command = { 'test', '-f', normalize(pathname) }
+        return shell_command.create(command)
+      end
+  end
+package.preload['workshop.mechs.cmdline.get_cmd_mkdir'] =
+  function(...)
+    local normalize = request('!.concepts.path_name.normalize')
+    local shell_command = request('!.concepts.shell_command')
+    return
+      function(dir_name)
+        local command = { 'mkdir', '-p', normalize(dir_name) }
+        return shell_command.create(command)
+      end
+  end
+package.preload['workshop.mechs.cmdline.get_cmd_rmdir'] =
+  function(...)
+    local normalize = request('!.concepts.path_name.normalize')
+    local shell_command = request('!.concepts.shell_command')
+    return
+      function(dir_name)
+        local command = { 'rm', '-r', '-f', normalize(dir_name) }
+        return shell_command.create(command)
+      end
+  end
+package.preload['workshop.mechs.cmdline.get_cmd_rmfile'] =
+  function(...)
+    local normalize = request('!.concepts.path_name.normalize')
+    local shell_command = request('!.concepts.shell_command')
+    return
+      function(file_name)
+        local command = { 'rm', normalize(file_name) }
+        return shell_command.create(command)
+      end
+  end
+package.preload['workshop.mechs.graph.get_chains'] =
+  function(...)
+    local get_num_entries = request('!.table.get_num_entries')
+    local ordered_pass = request('!.table.ordered_pass')
+    local add_to_list = request('!.concepts.list.add_item')
+    return
+      function(links)
+        local chains = { }
+        local visited = { }
+        local walk_chain
+        walk_chain =
+          function(start_node, chain)
+            add_to_list(chain, start_node)
+            if visited[start_node] then
+              add_to_list(chains, chain)
+              return
+            end
+            visited[start_node] = true
+            local next_ones = links[start_node]
+            if not next_ones or (get_num_entries(next_ones) == 0) then
+              add_to_list(chains, chain)
+              return
+            end
+            local is_first_rec = true
+            for _, next_one_index in ordered_pass(next_ones) do
+              if is_first_rec then
+                walk_chain(next_one_index, chain)
+                is_first_rec = false
+              else
+                walk_chain(next_one_index, { start_node })
+              end
+            end
+          end
+        for start_node in ordered_pass(links) do
+          if not visited[start_node] then
+            walk_chain(start_node, { })
+          end
+        end
+        return chains
+      end
+  end
+package.preload['workshop.number.constrain'] =
+  function(...)
+    return
+      function(num, min, max)
+        if (num < min) then
+          return min
+        end
+        if (num > max) then
+          return max
+        end
+        return num
+      end
+  end
+package.preload['workshop.number.get_num_dec_digits'] =
+  function(...)
+    local assert_integer = _G.assert_integer
+    local abs = math.abs
+    local log = math.log
+    local floor = math.floor
+    local get_num_dec_digits =
+      function(n)
+        assert_integer(n)
+        if (n == 0) then
+          return 1
+        end
+        return floor(log(abs(n), 10)) + 1
+      end
+    return get_num_dec_digits
+  end
+package.preload['workshop.number.is_natural'] =
+  function(...)
+    return
+      function(number)
+        assert_number(number)
+        if not (is_integer(number) and (number >= 1)) then
+          return false
+        end
+        return true
+      end
+  end
+package.preload['workshop.programs.get_bytecode_listing'] =
+  function(...)
+    local file_to_str = request('!.convert.file_to_str')
+    local get_bytecode =
+      request('!.concepts.lua_bytecode_decompiler.bytecode_from_source')
+    local get_listing =
+      request(
+        '!.concepts.lua_bytecode_decompiler.listing_from_bytecode'
+      )
+    local itness_to_stream = request('!.concepts.codec_itness.compile')
+    return
+      function(args, output)
+        itness_to_stream(
+          get_listing(get_bytecode(file_to_str(args[1]))), output
+        )
+      end
+  end
+package.preload['workshop.string.ends_with'] =
+  function(...)
+    local str_sub = string.sub
+    return
+      function(base_str, postfix_str)
+        return (str_sub(base_str, -#postfix_str, -1) == postfix_str)
+      end
+  end
+package.preload['workshop.string.split'] =
+  function(...)
+    local ends_with = request('!.string.ends_with')
+    local quote_regexp = request('!.lua.regexp.quote')
+    local str_find = string.find
+    local add_to_list = request('!.concepts.list.add_item')
+    return
+      function(str, delimiter)
+        assert_string(str)
+        assert_string(delimiter)
+        if (delimiter == '') then
+          return { str }
+        end
+        if not ends_with(str, delimiter) then
+          str = str .. delimiter
+        end
+        local item_capture = '(.-)' .. quote_regexp(delimiter) .. '()'
+        local start_pos = 1
+        local end_pos
+        local item_str
+        local result = { }
+        while true do
+          start_pos, end_pos, item_str =
+            str_find(str, item_capture, start_pos)
+          if not start_pos then
+            break
+          end
+          add_to_list(result, item_str)
+          start_pos = end_pos + 1
+        end
+        return result
+      end
+  end
+package.preload['workshop.string.starts_with'] =
+  function(...)
+    local str_sub = string.sub
+    return
+      function(base_str, prefix_str)
+        return (str_sub(base_str, 1, #prefix_str) == prefix_str)
+      end
+  end
+package.preload['workshop.string.trim'] =
+  function(...)
+    local trim_head = request('trim_head')
+    local trim_tail = request('trim_tail')
+    return
+      function(s)
+        return trim_head(trim_tail(s))
+      end
+  end
+package.preload['workshop.string.trim_head'] =
+  function(...)
+    local str_sub = string.sub
+    local space = request('!.concepts.ascii.chars').space
+    return
+      function(str)
+        local read_pos = 1
+        while (str_sub(str, read_pos, read_pos) == space) do
+          read_pos = read_pos + 1
+        end
+        return str_sub(str, read_pos, #str)
+      end
+  end
+package.preload['workshop.string.trim_tail'] =
+  function(...)
+    local str_sub = string.sub
+    local space = request('!.concepts.ascii.chars').space
+    return
+      function(str)
+        local read_pos = #str
+        while (str_sub(str, read_pos, read_pos) == space) do
+          read_pos = read_pos - 1
+        end
+        return str_sub(str, 1, read_pos)
+      end
+  end
+package.preload['workshop.system.install_assert_functions'] =
+  function(...)
+    local spawn_assert_func
+    do
+      local str_format = string.format
+      spawn_assert_func =
+        function(type_name)
+          local checker = _G['is_' .. type_name]
+          assert(checker)
+          return
+            function(val)
+              if not checker(val) then
+                local err_msg =
+                  str_format('assert_%s(%s)', type_name, tostring(val))
+                error(err_msg)
+              end
+            end
+        end
+    end
+    local type_names = request('!.concepts.lua.type_names')
+    local number_type_names =
+      request('!.concepts.lua.number_type_names')
+    local install_assert_funcs =
+      function()
+        for _, type_name in ipairs(type_names) do
+          _G['assert_' .. type_name] = spawn_assert_func(type_name)
+        end
+        for _, number_type_name in ipairs(number_type_names) do
+          _G['assert_' .. number_type_name] =
+            spawn_assert_func(number_type_name)
+        end
+      end
+    return install_assert_funcs
+  end
+package.preload['workshop.system.install_is_functions'] =
+  function(...)
+    local type_is =
+      function(type_name)
+        return
+          function(val)
+            return (type(val) == type_name)
+          end
+      end
+    local number_is
+    do
+      local math_type = math.type
+      number_is =
+        function(type_name)
+          return
+            function(val)
+              if not is_number(val) then
+                return false
+              end
+              return (math_type(val) == type_name)
+            end
+        end
+    end
+    local type_names = request('!.concepts.lua.type_names')
+    local number_type_names =
+      request('!.concepts.lua.number_type_names')
+    return
+      function()
+        for _, type_name in ipairs(type_names) do
+          _G['is_' .. type_name] = type_is(type_name)
+        end
+        for _, number_type_name in ipairs(number_type_names) do
+          _G['is_' .. number_type_name] = number_is(number_type_name)
+        end
+      end
+  end
+package.preload['workshop.table.apply_table'] =
+  function(...)
+    local replace_str = 'replace'
+    local remove_str = 'remove'
+    local assert_rule =
+      function(rule)
+        local action = rule[3]
+        if
+          is_boolean(rule[1]) and
+          is_boolean(rule[2]) and
+          ((action == replace_str) or (action == remove_str))
+        then
+          return
+        end
+        error('Unsupported rule.')
+      end
+    local apply_table
+    apply_table =
+      function(a, b, rule)
+        local keys = { }
+        do
+          for a_key in pairs(a) do
+            keys[a_key] = true
+          end
+          for b_key in pairs(b) do
+            keys[b_key] = true
+          end
+        end
+        for key in pairs(keys) do
+          local a_key = a[key]
+          local b_key = b[key]
+          if is_table(a_key) and is_table(b_key) then
+            apply_table(a_key, b_key, rule)
+          else
+            local has_a = not is_nil(a_key)
+            local has_b = not is_nil(b_key)
+            local action
+            if (rule[1] == has_a) and (rule[2] == has_b) then
+              action = rule[3]
+            end
+            if (action == replace_str) then
+              a[key] = b[key]
+            elseif (action == remove_str) then
+              a[key] = nil
+            end
+          end
+        end
+      end
+    return
+      function(a, b, rule)
+        assert_table(a)
+        assert_table(b)
+        assert_table(rule)
+        assert_rule(rule)
+        apply_table(a, b, rule)
+      end
+  end
+package.preload['workshop.table.attach_methods'] =
+  function(...)
+    return
+      function(me, methods)
+        setmetatable(me, { __index = methods })
+      end
+  end
+package.preload['workshop.table.clone'] =
+  function(...)
+    return
+      function(node)
+        local clone
+        do
+          local cloned = { }
+          clone =
+            function(node)
+              if (type(node) ~= 'table') then
+                return node
+              end
+              if cloned[node] then
+                return cloned[node]
+              end
+              local result = { }
+              cloned[node] = result
+              for key, value in pairs(node) do
+                result[clone(key)] = clone(value)
+              end
+              setmetatable(result, getmetatable(node))
+              return result
+            end
+        end
+        return clone(node)
+      end
+  end
+package.preload['workshop.table.get_key_vals'] =
+  function(...)
+    local add_to_list = request('!.concepts.list.add_item')
+    return
+      function(table)
+        assert_table(table)
+        local key_vals = { }
+        for key, value in pairs(table) do
+          add_to_list(key_vals, { key = key, value = value })
+        end
+        return key_vals
+      end
+  end
+package.preload['workshop.table.get_num_entries'] =
+  function(...)
+    return
+      function(t)
+        local result
+        if is_table(t) then
+          result = 0
+          for k in pairs(t) do
+            result = result + 1
+          end
+        end
+        return result
+      end
+  end
+package.preload['workshop.table.get_values'] =
+  function(...)
+    local add_to_list = request('!.concepts.list.add_item')
+    return
+      function(table)
+        assert_table(table)
+        local values = { }
+        for _, value in pairs(table) do
+          add_to_list(values, value)
+        end
+        return values
+      end
+  end
+package.preload['workshop.table.intersect'] =
+  function(...)
+    local rule = { true, false, 'remove' }
+    local apply_table = request('apply_table')
+    return
+      function(a, b)
+        apply_table(a, b, rule)
+      end
+  end
+package.preload['workshop.table.is_empty'] =
+  function(...)
+    return
+      function(t)
+        assert_table(t)
+        return is_nil(next(t))
+      end
+  end
+package.preload['workshop.table.map_values'] =
+  function(...)
+    return
+      function(table)
+        assert_table(table)
+        local map = { }
+        for _, value in pairs(table) do
+          map[value] = true
+        end
+        return map
+      end
+  end
+package.preload['workshop.table.new'] =
+  function(...)
+    local clone = request('clone')
+    local patch = request('patch')
+    return
+      function(base, overrides)
+        assert_table(base)
+        local result = clone(base)
+        if overrides then
+          patch(result, overrides)
+        end
+        return result
+      end
+  end
+package.preload['workshop.table.ordered_pass'] =
+  function(...)
+    local keys_comparator = request('ordered_pass.compare_keys')
+    local get_key_vals = request('get_key_vals')
+    local tbl_sort = table.sort
+    return
+      function(table, comparator)
+        assert_table(table)
+        comparator = comparator or keys_comparator
+        assert_function(comparator)
+        local key_vals = get_key_vals(table)
+        tbl_sort(key_vals, comparator)
+        local i = 0
+        local get_next =
+          function()
+            i = i + 1
+            local rec = key_vals[i]
+            if not rec then
+              return
+            end
+            return rec.key, rec.value
+          end
+        return get_next, table
+      end
+  end
+package.preload['workshop.table.patch'] =
+  function(...)
+    local rule = { true, true, 'replace' }
+    local apply_table = request('apply_table')
+    return
+      function(result, patch)
+        apply_table(result, patch, rule)
+      end
+  end
+package.preload['workshop.table.subtract'] =
+  function(...)
+    local rule = { true, true, 'remove' }
+    local apply_table = request('apply_table')
+    return
+      function(a, b)
+        apply_table(a, b, rule)
+      end
+  end
+package.preload['workshop.table.ordered_pass.compare_keys'] =
+  function(...)
+    local compare_values = request('compare_values')
+    return
+      function(a, b)
+        return compare_values(a.key, b.key)
+      end
+  end
+package.preload['workshop.table.ordered_pass.compare_values'] =
+  function(...)
+    local type_rank = { ['string'] = 1, ['number'] = 2 }
+    local rank_other = 3
+    local is_comparable_type = { ['string'] = true, ['number'] = true }
+    return
+      function(a, b)
+        local type_a = type(a)
+        local rank_a = type_rank[type_a] or rank_other
+        local type_b = type(b)
+        local rank_b = type_rank[type_b] or rank_other
+        if (rank_a ~= rank_b) then
+          return (rank_a < rank_b)
+        end
+        if
+          is_comparable_type[type_a] and is_comparable_type[type_b]
+        then
+          return (a < b)
+        end
+        return (tostring(a) < tostring(b))
+      end
+  end
+return require('generate_callgraphs_lua')
