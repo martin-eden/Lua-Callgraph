@@ -2,19 +2,15 @@
 
 --[[
   Author: Martin Eden
-  Last mod.: 2026-09-22
+  Last mod.: 2026-11-10
 ]]
 
-local Rules =
-  {
-    { has_a = true, has_b = true, action = 'remove' },
-  }
-
+local rule = { true, true, 'remove' }
 local apply_table = request('apply_table')
 
 return
-  function(A, B)
-    apply_table(A, B, Rules)
+  function(a, b)
+    apply_table(a, b, rule)
   end
 
 --[[
